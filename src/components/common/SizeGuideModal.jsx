@@ -443,6 +443,8 @@ export default function SizeGuideModal({
       };
     }
 
+    // An uploaded size chart photo without a table replaces the built-in chart.
+    if (customSizeGuide?.enabled && customSizeGuide?.imageUrl) return null;
     if (!chart || !chart.columns) return null;
     return {
       custom: false,
@@ -543,6 +545,7 @@ export default function SizeGuideModal({
 
   if (!isOpen || typeof document === 'undefined') return null;
 
+  const chartPhoto = customSizeGuide?.enabled && customSizeGuide?.imageUrl ? customSizeGuide.imageUrl : '';
   const pickedProductSize = picked ? productSizeFor(pickedRow?.size || picked) : null;
   const unitWord = unit === 'in' ? 'Inches' : 'Centimetres';
   const showPrice = Number(price) > 0;
@@ -602,6 +605,30 @@ export default function SizeGuideModal({
           })}
         </tbody>
       </table>
+    </div>
+  );
+
+  const renderChartPhoto = () => chartPhoto && (
+    <a className="sg-chart-photo" href={chartPhoto} target="_blank" rel="noopener noreferrer" title="Open full size">
+      <img src={chartPhoto} alt={`Size chart for ${productName || product?.name || 'this product'}`} loading="lazy" />
+      <span className="sg-chart-photo-hint">Tap to zoom</span>
+    </a>
+  );
+
+  // Photo-only charts have no table rows to tap, so offer the product's sizes as chips.
+  const renderSizeChips = () => Array.isArray(availableSizes) && availableSizes.length > 0 && (onSelectSize || onAddToCart) && (
+    <div className="sg-size-chips" role="group" aria-label="Select a size">
+      {availableSizes.map((s) => (
+        <button
+          key={s}
+          type="button"
+          className={`sg-size-chip ${picked && sizesMatch(s, picked) ? 'is-picked' : ''}`}
+          onClick={() => setPicked(s)}
+          aria-pressed={!!picked && sizesMatch(s, picked)}
+        >
+          {s}
+        </button>
+      ))}
     </div>
   );
 
@@ -698,8 +725,17 @@ export default function SizeGuideModal({
 
         <div className="sg-body">
           {/* ───────── Apparel / footwear / belts ───────── */}
+          {/* ───────── Uploaded size chart photo only ───────── */}
+          {!table && chartPhoto && (
+            <>
+              {renderChartPhoto()}
+              {renderSizeChips()}
+            </>
+          )}
+
           {table && tab === 'chart' && (
             <>
+              {renderChartPhoto()}
               <div className="sg-unit-row">
                 <span className="sg-unit-note">Measurements are in {unitWord}</span>
                 <div className="sg-unit-toggle" role="group" aria-label="Measurement unit">

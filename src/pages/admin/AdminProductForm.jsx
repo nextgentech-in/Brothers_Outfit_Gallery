@@ -369,6 +369,14 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
   const [selectedSgTemplate, setSelectedSgTemplate] = useState('SHIRTS');
   const [sgInputMode, setSgInputMode] = useState('dual'); // 'dual' | 'in' | 'cm'
   const [rawDualInputs, setRawDualInputs] = useState({});
+  const [sgSource, setSgSource] = useState('manual'); // 'photo' | 'manual'
+  const [sgPhotoUploading, setSgPhotoUploading] = useState(false);
+
+  // Open the Photo tab when an edited product only has an uploaded size chart photo.
+  useEffect(() => {
+    if (!loading && formData.sizeGuide?.imageUrl && !formData.sizeGuide?.columns?.length) setSgSource('photo');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading]);
 
   // Image Upload & Color-Linking States
   const [existingImages, setExistingImages] = useState([]);
@@ -859,6 +867,38 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
     }));
   };
 
+  const handleSizeChartPhotoSelect = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      showToast('Please choose an image file (JPG, PNG or WEBP).', 'error');
+      return;
+    }
+    setSgPhotoUploading(true);
+    try {
+      const result = await uploadImageToImageKit(file, `size-charts/${productId}`);
+      setFormData(prev => ({
+        ...prev,
+        sizeGuide: { ...prev.sizeGuide, enabled: true, imageUrl: result.url, imageFileId: result.fileId || '' }
+      }));
+      showToast(result.source === 'embedded'
+        ? 'Size chart photo saved in low quality (cloud upload failed).'
+        : 'Size chart photo uploaded', result.source === 'embedded' ? 'warning' : 'success');
+    } catch (err) {
+      showToast(`Size chart photo upload failed: ${err.message}`, 'error');
+    } finally {
+      setSgPhotoUploading(false);
+    }
+  };
+
+  const handleRemoveSizeChartPhoto = () => {
+    setFormData(prev => ({
+      ...prev,
+      sizeGuide: { ...prev.sizeGuide, imageUrl: '', imageFileId: '' }
+    }));
+  };
+
   const handleLoadSizeGuideTemplate = (templateKey = null) => {
     const keyToUse = templateKey || selectedSgTemplate || formData.categoryId || 'SHIRTS';
     const template = getSizeGuideTemplate(keyToUse);
@@ -873,6 +913,7 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
     setFormData(prev => ({
       ...prev,
       sizeGuide: {
+        ...prev.sizeGuide,
         enabled: true,
         unit: targetUnit,
         columns: [...columns],
@@ -2514,7 +2555,7 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
               <div>
                 <h3 style={{ margin: 0, paddingBottom: 0, border: 'none' }}>📐 Custom Size Guide</h3>
                 <p className="admin-helper-text" style={{ margin: '4px 0 0' }}>
-                  Attach a product-specific size chart table. Load a template or build your own.
+                  Upload a photo of the size chart, or enter the table manually (load a template or build your own).
                 </p>
               </div>
               <label className="admin-checkbox-param" style={{ background: formData.sizeGuide?.enabled ? '#f0fdf4' : '#f8fafc', padding: '10px 16px', borderRadius: '8px', border: formData.sizeGuide?.enabled ? '1px solid #86efac' : '1px solid #e2e8f0' }}>
@@ -2532,6 +2573,60 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
 
             {formData.sizeGuide?.enabled && (
               <div className="sg-builder-wrap">
+                {/* Choose how to provide the size chart: upload a photo or enter it manually */}
+                <div className="sg-source-tabs" role="tablist" aria-label="Size chart source">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={sgSource === 'photo'}
+                    className={`sg-source-tab ${sgSource === 'photo' ? 'active' : ''}`}
+                    onClick={() => setSgSource('photo')}
+                  >
+                    📷 Upload Photo
+                    {formData.sizeGuide?.imageUrl && <span className="sg-source-dot" title="Photo added" />}
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={sgSource === 'manual'}
+                    className={`sg-source-tab ${sgSource === 'manual' ? 'active' : ''}`}
+                    onClick={() => setSgSource('manual')}
+                  >
+                    ✍️ Enter Manually
+                    {formData.sizeGuide?.columns?.length > 1 && formData.sizeGuide?.rows?.length > 0 && <span className="sg-source-dot" title="Table added" />}
+                  </button>
+                </div>
+
+                {sgSource === 'photo' && (
+                  <div className="sg-photo-panel">
+                    {formData.sizeGuide?.imageUrl ? (
+                      <div className="sg-photo-preview">
+                        <img src={formData.sizeGuide.imageUrl} alt="Size chart" />
+                        <div className="sg-photo-actions">
+                          <label className={`sg-photo-btn ${sgPhotoUploading ? 'is-disabled' : ''}`}>
+                            {sgPhotoUploading ? 'Uploading…' : '🔁 Replace Photo'}
+                            <input type="file" accept="image/*" hidden disabled={sgPhotoUploading} onChange={handleSizeChartPhotoSelect} />
+                          </label>
+                          <button type="button" className="sg-photo-btn danger" onClick={handleRemoveSizeChartPhoto} disabled={sgPhotoUploading}>
+                            🗑 Remove Photo
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <label className={`sg-photo-drop ${sgPhotoUploading ? 'is-disabled' : ''}`}>
+                        <input type="file" accept="image/*" hidden disabled={sgPhotoUploading} onChange={handleSizeChartPhotoSelect} />
+                        <span className="sg-photo-drop-icon">{sgPhotoUploading ? '⏳' : '📤'}</span>
+                        <strong>{sgPhotoUploading ? 'Uploading size chart…' : 'Click to upload size chart photo'}</strong>
+                        <span>JPG, PNG or WEBP — a clear photo or screenshot of the size chart</span>
+                      </label>
+                    )}
+                    <p className="sg-photo-hint">
+                      💡 Customers see this photo in the size guide. You can also fill the table in <strong>Enter Manually</strong> — when both are added, the photo shows above the table.
+                    </p>
+                  </div>
+                )}
+
+                {sgSource === 'manual' && (<>
                 {/* Load Preset Template & Unit Control Toolbar */}
                 <div className="sg-template-bar">
                   <div className="sg-template-left" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
@@ -2795,6 +2890,7 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
                     📊 {formData.sizeGuide.rows.length} row{formData.sizeGuide.rows.length !== 1 ? 's' : ''} × {formData.sizeGuide.columns.length} column{formData.sizeGuide.columns.length !== 1 ? 's' : ''} — This custom chart will be shown to customers instead of the default size guide.
                   </div>
                 )}
+                </>)}
               </div>
             )}
 

@@ -59,6 +59,8 @@ export const sanitizeSizeGuideForFirestore = (sizeGuide) => {
   return {
     enabled: Boolean(sizeGuide.enabled),
     unit: sizeGuide.unit === 'cm' ? 'cm' : 'in',
+    imageUrl: typeof sizeGuide.imageUrl === 'string' ? sizeGuide.imageUrl : '',
+    imageFileId: typeof sizeGuide.imageFileId === 'string' ? sizeGuide.imageFileId : '',
     columns,
     rows: Array.isArray(sizeGuide.rows)
       ? sizeGuide.rows.map(row => {
@@ -98,6 +100,8 @@ export const normalizeSizeGuideFromFirestore = (sizeGuide) => {
   return {
     enabled: Boolean(sizeGuide.enabled),
     unit: sizeGuide.unit === 'cm' ? 'cm' : 'in',
+    imageUrl: typeof sizeGuide.imageUrl === 'string' ? sizeGuide.imageUrl : '',
+    imageFileId: typeof sizeGuide.imageFileId === 'string' ? sizeGuide.imageFileId : '',
     columns,
     rows
   };
