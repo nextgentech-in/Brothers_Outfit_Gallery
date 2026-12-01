@@ -1460,11 +1460,11 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
     if (!mrp || mrp <= 0) return setError("MRP must be greater than ₹0.");
 
     const parsedSaleInput = parseFloat(formData.salePrice);
-    const sale = isPosOnly
-      ? ((Number.isFinite(parsedSaleInput) && parsedSaleInput > 0) ? Math.min(parsedSaleInput, mrp) : mrp)
+    const sale = (isPosOnly && (formData.salePrice === '' || formData.salePrice === null || formData.salePrice === undefined))
+      ? mrp
       : parsedSaleInput;
-    if (!sale || sale <= 0) return setError("Sale Price must be > 0.");
-    if (sale > mrp) return setError("Sale price cannot be greater than MRP.");
+    if (!sale || sale <= 0) return setError("Selling Price must be > 0.");
+    if (sale > mrp) return setError("Selling price cannot be greater than MRP.");
 
     const costVal = formData.costPrice !== '' && formData.costPrice !== undefined && formData.costPrice !== null && !isNaN(Number(formData.costPrice))
       ? parseFloat(formData.costPrice)
@@ -1897,13 +1897,109 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
   const activeMrp = parseFloat(formData.mrp) || 0;
   const activeSale = parseFloat(formData.salePrice) || 0;
   const isPosOnlyView = formData.displayMode === PRODUCT_DISPLAY_MODE.POS_ONLY;
+  const effectiveSalePrice = activeSale > 0 ? activeSale : (isPosOnlyView ? activeMrp : 0);
   const activeCost = (formData.costPrice !== '' && formData.costPrice !== undefined && !isNaN(Number(formData.costPrice)))
     ? parseFloat(formData.costPrice)
     : null;
-  const currentDiscount = (activeMrp && activeSale && activeMrp > activeSale) ? Math.round(((activeMrp - activeSale) / activeMrp) * 100) : 0;
-  const grossProfit = (activeSale && activeCost !== null) ? Math.round((activeSale - activeCost) * 100) / 100 : null;
-  const marginPercentage = (grossProfit !== null && activeSale > 0) ? Math.round((grossProfit / activeSale) * 100) : null;
+  const currentDiscount = (activeMrp && effectiveSalePrice && activeMrp > effectiveSalePrice)
+    ? Math.round(((activeMrp - effectiveSalePrice) / activeMrp) * 100)
+    : 0;
+  const grossProfit = (effectiveSalePrice && activeCost !== null)
+    ? Math.round((effectiveSalePrice - activeCost) * 100) / 100
+    : null;
+  const marginPercentage = (grossProfit !== null && effectiveSalePrice > 0)
+    ? Math.round((grossProfit / effectiveSalePrice) * 100)
+    : null;
   const calculatedTotalStock = formData.variants.reduce((acc, v) => acc + (v.stock || 0), 0);
+  const GST_RATE_PRESETS = ['5', '10', '12', '18', '28'];
+
+  const renderDiscountAndMarginBanner = () => (
+    (currentDiscount > 0 || grossProfit !== null) ? (
+      <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', marginTop: '12px' }}>
+        {currentDiscount > 0 && (
+          <div className="auto-discount-banner" style={{ flex: 1, margin: 0 }}>
+            Automatic Customer Discount: <strong>{currentDiscount}% OFF</strong>
+          </div>
+        )}
+        {grossProfit !== null && (
+          <div
+            style={{
+              flex: 1,
+              background: grossProfit >= 0 ? '#eff6ff' : '#fef2f2',
+              color: grossProfit >= 0 ? '#1e40af' : '#b91c1c',
+              padding: '14px',
+              borderRadius: '8px',
+              textAlign: 'center',
+              fontWeight: 800,
+              border: grossProfit >= 0 ? '1px solid #bfdbfe' : '1px solid #fecaca',
+              boxShadow: '0 1px 2px rgba(0,0,0,0.05)'
+            }}
+          >
+            Gross Profit: <strong>₹{grossProfit}</strong> ({marginPercentage}% Gross Margin)
+          </div>
+        )}
+      </div>
+    ) : null
+  );
+
+  const renderGstSelectorBox = (inputId) => (
+    <div className="admin-tax-box">
+      <label className="admin-checkbox-param" style={{ margin: 0, cursor: 'pointer' }}>
+        <input
+          type="checkbox"
+          name="gstEnabled"
+          checked={formData.gstEnabled === true}
+          onChange={(e) => {
+            const enabled = e.target.checked;
+            setFormData(prev => ({
+              ...prev,
+              gstEnabled: enabled,
+              mrpIncludesTax: !enabled,
+              gstPercent: enabled ? (prev.gstPercent || configuredGstPercent || '5') : ''
+            }));
+          }}
+        />
+        <span><strong>Add GST</strong></span>
+      </label>
+      {!formData.gstEnabled ? (
+        <p style={{ margin: '6px 0 0 26px', fontSize: '12.5px', color: '#64748b', fontWeight: 600 }}>
+          GST not ticked — no GST will be added.
+        </p>
+      ) : (
+        <div className="admin-gst-rate-panel">
+          <div className="admin-gst-rate-presets">
+            <span style={{ fontSize: '12.5px', fontWeight: 700, color: '#334155' }}>Select GST Rate:</span>
+            {GST_RATE_PRESETS.map(rate => {
+              const isSelected = String(formData.gstPercent || '') === rate;
+              return (
+                <button
+                  key={rate}
+                  type="button"
+                  className={`admin-gst-rate-chip ${isSelected ? 'is-selected' : ''}`}
+                  onClick={() => setFormData(prev => ({ ...prev, gstPercent: rate }))}
+                >
+                  {rate}%
+                </button>
+              );
+            })}
+          </div>
+          <div className="admin-form-group price-field" style={{ marginBottom: 0, marginTop: '10px', maxWidth: '240px', padding: '12px 14px' }}>
+            <label htmlFor={inputId}>GST Rate (%)</label>
+            <input
+              id={inputId}
+              type="number"
+              min="0.01"
+              max="100"
+              step="0.01"
+              placeholder="e.g. 5 or 10"
+              value={formData.gstPercent}
+              onChange={(e) => setFormData(prev => ({ ...prev, gstPercent: e.target.value }))}
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
   const primarySaveLabel = submitting
     ? (isPosOnlyView ? 'Saving...' : 'Publishing...')
     : (isEdit
@@ -2258,24 +2354,8 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
               </div>
 
               <div className="admin-form-row">
-                <div className="admin-form-group price-field cost-field">
-                  <label>4. Purchase Price (INR) <span style={{ color: '#dc2626' }}>*</span></label>
-                  <div className="price-input-wrapper">
-                    <span>₹</span>
-                    <input
-                      type="number"
-                      name="costPrice"
-                      value={formData.costPrice}
-                      onChange={handleChange}
-                      placeholder="e.g. 450"
-                      min="0.01"
-                      step="any"
-                    />
-                  </div>
-                </div>
-
                 <div className="admin-form-group price-field">
-                  <label>5. MRP (INR) <span style={{ color: '#dc2626' }}>*</span></label>
+                  <label>4. MRP (INR) <span style={{ color: '#dc2626' }}>*</span></label>
                   <div className="price-input-wrapper">
                     <span>₹</span>
                     <input
@@ -2289,56 +2369,47 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
                     />
                   </div>
                 </div>
+
+                <div className="admin-form-group price-field highlight">
+                  <label>5. Selling Price (INR)</label>
+                  <div className="price-input-wrapper">
+                    <span>₹</span>
+                    <input
+                      type="number"
+                      name="salePrice"
+                      value={formData.salePrice}
+                      onChange={handleChange}
+                      placeholder={formData.mrp ? String(formData.mrp) : 'e.g. 799'}
+                      min="0"
+                      step="any"
+                    />
+                  </div>
+                  <span style={{ fontSize: '11px', color: '#854d0e', fontWeight: 600, marginTop: '6px', display: 'block' }}>
+                    POS selling price (defaults to MRP if left blank).
+                  </span>
+                </div>
+
+                <div className="admin-form-group price-field cost-field">
+                  <label>6. Purchase Price (INR) <span style={{ color: '#dc2626' }}>*</span></label>
+                  <div className="price-input-wrapper">
+                    <span>₹</span>
+                    <input
+                      type="number"
+                      name="costPrice"
+                      value={formData.costPrice}
+                      onChange={handleChange}
+                      placeholder="e.g. 450"
+                      min="0.01"
+                      step="any"
+                    />
+                  </div>
+                </div>
               </div>
 
-              <div className="admin-tax-box">
-                <label className="admin-checkbox-param" style={{ margin: 0, cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    name="mrpIncludesTax"
-                    checked={formData.mrpIncludesTax === true}
-                    onChange={(e) => setFormData(prev => ({ ...prev, mrpIncludesTax: e.target.checked }))}
-                  />
-                  <span><strong>6. MRP Includes Tax (GST)</strong></span>
-                </label>
-                {formData.mrpIncludesTax ? (
-                  <p style={{ margin: '6px 0 0 26px', fontSize: '12.5px', color: '#166534', fontWeight: 600 }}>
-                    MRP is already inclusive of GST — GST will not be added again.
-                  </p>
-                ) : (
-                  <div style={{ marginTop: '12px', paddingTop: '12px', borderTop: '1px dashed #cbd5e1' }}>
-                    <div className="admin-form-row" style={{ alignItems: 'end' }}>
-                      <label className="admin-form-group" style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 0 }}>
-                        <input
-                          type="checkbox"
-                          name="gstEnabled"
-                          checked={formData.gstEnabled === true}
-                          onChange={(e) => setFormData(prev => ({
-                            ...prev,
-                            gstEnabled: e.target.checked,
-                            gstPercent: prev.gstPercent || configuredGstPercent
-                          }))}
-                        />
-                        <span>Apply existing GST tax configuration</span>
-                      </label>
-                      {formData.gstEnabled && (
-                        <div className="admin-form-group price-field" style={{ marginBottom: 0 }}>
-                          <label htmlFor="posGstPercent">GST percentage (%)</label>
-                          <input
-                            id="posGstPercent"
-                            type="number"
-                            min="0.01"
-                            max="100"
-                            step="0.01"
-                            placeholder="Enter configured GST %"
-                            value={formData.gstPercent}
-                            onChange={(e) => setFormData(prev => ({ ...prev, gstPercent: e.target.value }))}
-                          />
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
+              {renderDiscountAndMarginBanner()}
+
+              <div style={{ marginTop: '16px' }}>
+                {renderGstSelectorBox('posGstPercent')}
               </div>
 
               <div className="admin-pos-id-strip">
@@ -2649,58 +2720,11 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
               </div>
             </div>
 
-            <div className="admin-form-row" style={{ marginTop: 16, alignItems: 'end' }}>
-              <label className="admin-form-group" style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <input
-                  type="checkbox"
-                  name="mrpIncludesTax"
-                  checked={formData.mrpIncludesTax === true}
-                  onChange={e => setFormData(prev => ({ ...prev, mrpIncludesTax: e.target.checked }))}
-                />
-                MRP Includes Tax (GST)
-              </label>
-              <label className="admin-form-group" style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <input type="checkbox" name="gstEnabled" checked={formData.gstEnabled === true}
-                  onChange={e => setFormData(prev => ({ ...prev, gstEnabled: e.target.checked, gstPercent: prev.gstPercent || configuredGstPercent }))} />
-                Include GST in stock value
-              </label>
-              {formData.gstEnabled && <div className="admin-form-group price-field">
-                <label htmlFor="gstPercent">GST percentage</label>
-                <input id="gstPercent" type="number" min="0.01" max="100" step="0.01"
-                  placeholder="Enter configured GST %"
-                  value={formData.gstPercent} onChange={e => setFormData(prev => ({ ...prev, gstPercent: e.target.value }))} />
-              </div>}
+            <div style={{ marginTop: 16 }}>
+              {renderGstSelectorBox('gstPercent')}
             </div>
-            <p style={{ fontSize: 12, color: '#64748b' }}>
-              {formData.mrpIncludesTax
-                ? 'MRP is inclusive of GST. Stock GST settings below apply only to POS stock valuation.'
-                : 'Follows existing store GST configuration. GST is not added on top of inclusive MRP prices.'}
-            </p>
 
-            <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', marginTop: '10px' }}>
-              {currentDiscount > 0 && (
-                <div className="auto-discount-banner" style={{ flex: 1, margin: 0 }}>
-                  Automatic Customer Discount: <strong>{currentDiscount}% OFF</strong>
-                </div>
-              )}
-              {grossProfit !== null && (
-                <div
-                  style={{
-                    flex: 1,
-                    background: grossProfit >= 0 ? '#eff6ff' : '#fef2f2',
-                    color: grossProfit >= 0 ? '#1e40af' : '#b91c1c',
-                    padding: '14px',
-                    borderRadius: '8px',
-                    textAlign: 'center',
-                    fontWeight: 800,
-                    border: grossProfit >= 0 ? '1px solid #bfdbfe' : '1px solid #fecaca',
-                    boxShadow: '0 1px 2px rgba(0,0,0,0.05)'
-                  }}
-                >
-                  Gross Profit: <strong>₹{grossProfit}</strong> ({marginPercentage}% Gross Margin)
-                </div>
-              )}
-            </div>
+            {renderDiscountAndMarginBanner()}
           </section>
 
           {/* Professional Image Upload & Color Linking Section */}
