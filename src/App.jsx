@@ -1,4 +1,4 @@
-import React, { Component, lazy, Suspense } from 'react';
+import React, { Component, lazy, Suspense, useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route, useParams, Link, useLocation, Outlet, Navigate } from 'react-router-dom';
 import { Analytics } from '@vercel/analytics/react';
 import ScrollToTop from './components/ScrollToTop';
@@ -12,6 +12,7 @@ import WhatsAppFloat from './components/WhatsAppFloat';
 import MiniCartDrawer from './components/cart/MiniCartDrawer';
 import CartToast from './components/cart/CartToast';
 import SoldOutModal from './components/cart/SoldOutModal';
+import BrandLoader from './components/common/BrandLoader';
 
 // Critical First-Paint Pages
 import HomePage from './pages/HomePage';
@@ -81,29 +82,9 @@ const AdminSettings = lazyWithRetry(() => import('./pages/admin/AdminSettings'))
 const AdminReviews = lazyWithRetry(() => import('./pages/admin/AdminReviews'));
 const AdminHomepage = lazyWithRetry(() => import('./pages/admin/AdminHomepage'));
 
-// Elegant Minimalist Route Fallback Loader
+// Branded Kinetic Route Fallback Loader
 function PageLoadingFallback() {
-  return (
-    <div style={{
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      minHeight: '60vh',
-      color: '#0f172a',
-      fontSize: '14px',
-      fontWeight: 600,
-      letterSpacing: '1px'
-    }}>
-      <div style={{
-        width: '32px',
-        height: '32px',
-        border: '3px solid #e2e8f0',
-        borderTopColor: '#0f172a',
-        borderRadius: '50%',
-        animation: 'spin 0.6s linear infinite'
-      }} />
-    </div>
-  );
+  return <BrandLoader variant="inline" />;
 }
 
 // Resilient ErrorBoundary with automatic cache recovery
@@ -153,15 +134,7 @@ class ErrorBoundary extends Component {
             textAlign: 'center',
             fontFamily: 'var(--font-body, system-ui, sans-serif)'
           }}>
-            <div style={{
-              width: '36px',
-              height: '36px',
-              border: '3px solid #e2e8f0',
-              borderTopColor: '#0f172a',
-              borderRadius: '50%',
-              animation: 'spin 0.6s linear infinite',
-              marginBottom: '20px'
-            }} />
+            <BrandLoader variant="compact" />
             <h3 style={{ fontSize: '18px', fontWeight: 700, color: '#0f172a', marginBottom: '8px' }}>
               Updating to latest version...
             </h3>
@@ -328,9 +301,51 @@ function RouteLayout() {
 function AppContent() {
   const location = useLocation();
   const isAdmin = location.pathname.startsWith('/admin');
+  const [hasPreSplash] = useState(() =>
+    typeof document !== 'undefined' && Boolean(document.getElementById('app-splash-loader'))
+  );
+  const [splashDone, setSplashDone] = useState(() => isAdmin || hasPreSplash);
+
+  // Coordinate smooth exit of the instant index.html brand splash once React mounts
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    const preSplash = document.getElementById('app-splash-loader');
+    if (!preSplash) return undefined;
+
+    if (isAdmin) {
+      preSplash.remove();
+      return undefined;
+    }
+
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    const minHoldMs = reducedMotion ? 120 : 1150;
+    const fadeMs = reducedMotion ? 150 : 420;
+    const startedAt = Number(window.__SPLASH_START__) || Date.now();
+    const remainingMs = Math.max(0, minHoldMs - (Date.now() - startedAt));
+
+    const exitTimer = window.setTimeout(() => {
+      preSplash.classList.add('brand-loader--exiting');
+    }, remainingMs);
+
+    const removeTimer = window.setTimeout(() => {
+      preSplash.remove();
+    }, remainingMs + fadeMs);
+
+    return () => {
+      window.clearTimeout(exitTimer);
+      window.clearTimeout(removeTimer);
+    };
+  }, [isAdmin]);
 
   return (
     <>
+      {!isAdmin && !splashDone && (
+        <BrandLoader variant="splash" onComplete={() => setSplashDone(true)} />
+      )}
       {!isAdmin && <Navbar />}
       <main>
         <Routes>

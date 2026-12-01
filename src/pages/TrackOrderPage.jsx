@@ -13,6 +13,7 @@ import {
   formatDeliveryTimestamp
 } from '../utils/shipmentStatus';
 import SEO from '../components/common/SEO';
+import BrandLoader from '../components/common/BrandLoader';
 import './TrackOrderPage.css';
 
 function formatClientOrder(order) {
@@ -269,7 +270,7 @@ export default function TrackOrderPage() {
       <div className="track-results-wrapper">
         {loading && (
           <div className="track-loading-card">
-            <div className="track-spinner" />
+            <BrandLoader variant="compact" />
             <p>Fetching live tracking data from Brothers Outfit & Delhivery...</p>
           </div>
         )}

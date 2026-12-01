@@ -1,173 +1,497 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { getOptimizedImageSrcSet, optimizeImage } from '../utils/imageUtils';
 import './ShopByCategory.css';
 
-// Preferred display order — categories not listed here appear at the end alphabetically
+// Exact storefront display priority:
+// Slide 1 (1-9): Kurta, Shirts, T-Shirts, Jeans, Trousers, Jackets, Hoodies, Shorts, Ethnic Wear
+// Slide 2 (10-15): Perfumes, Wallets, Belts, Sunglasses, Caps, Slippers
 const CATEGORY_DISPLAY_ORDER = [
-  'Kurta', 'Shirts', 'T-Shirts', 'Jeans', 'Trousers', 'Shorts',
-  'Jackets', 'Hoodies', 'Vest', 'Underwear', 'Accessories', 'Perfumes', 'Slippers',
-  'Caps', 'Sunglasses', 'Watches', 'Wallets', 'Belts', 'Ethnic Wear'
+  'Kurta',
+  'Shirts',
+  'T-Shirts',
+  'Jeans',
+  'Trousers',
+  'Jackets',
+  'Hoodies',
+  'Shorts',
+  'Ethnic Wear',
+  'Perfumes',
+  'Wallets',
+  'Belts',
+  'Sunglasses',
+  'Caps',
+  'Slippers',
 ];
 
-// Polished local fallbacks keep the storefront useful before every category has an admin upload.
 const CATEGORY_FALLBACK_IMAGES = {
   Kurta: '/images/category-rail/kurta-cutout.png',
   Shirts: '/images/category-rail/shirts-cutout-v2.png',
   'T-Shirts': '/images/category-rail/tshirts-cutout.png',
   Jeans: '/images/category-rail/jeans-cutout.png',
   Trousers: '/images/category-rail/trousers-cutout.png',
+  Jackets: '/images/category-rail/jackets-cutout.png',
+  Hoodies: '/images/category-rail/hoodies-cutout.png',
   Shorts: '/images/category-rail/shorts-cutout.png',
-  Accessories: '/images/category-rail/accessories-cutout.png',
+  'Ethnic Wear': '/images/category-rail/ethnic-wear-cutout.png',
   Perfumes: '/images/category-rail/perfumes-cutout.png',
-  'Ethnic Wear': '/images/category-rail/ethnic-wear-cutout.png'
+  Wallets: '/images/category-rail/wallets-cutout.png',
+  Belts: '/images/category-rail/belts-cutout.png',
+  Sunglasses: '/images/category-rail/sunglasses-cutout.png',
+  Caps: '/images/category-rail/caps-cutout.png',
+  Slippers: '/images/category-rail/slippers-cutout.png',
 };
 
-const CURATED_CATEGORY_NAMES = Object.keys(CATEGORY_FALLBACK_IMAGES);
-const HIDDEN_CATEGORY_NAMES = new Set(['wallets']);
+const SLIDE_1_SIZE = 9;
+const AUTO_SLIDE_DELAY_MS = 2000;
+const DESKTOP_SCROLL_DURATION_MS = 650;
+const SWIPE_THRESHOLD_PX = 40;
+const WHEEL_COOLDOWN_MS = 520;
+const MOBILE_BREAKPOINT_QUERY = '(max-width: 768px)';
 
-const getCuratedCategories = () => CURATED_CATEGORY_NAMES.map(name => ({
+const CURATED_CATEGORIES = CATEGORY_DISPLAY_ORDER.map((name) => ({
   name,
   imageUrl: CATEGORY_FALLBACK_IMAGES[name],
   fallbackImage: CATEGORY_FALLBACK_IMAGES[name],
-  productCount: 0
 }));
 
-/**
- * Extract the best available image URL from a product.
- * Handles string arrays, object arrays with .url, thumbnailUrl, and legacy .image field.
- */
-function getProductImageUrl(product) {
-  if (!product) return null;
-
-  // 1. thumbnailUrl (admin-set primary)
-  if (product.thumbnailUrl && typeof product.thumbnailUrl === 'string' && product.thumbnailUrl.trim()) {
-    return product.thumbnailUrl;
-  }
-
-  // 2. images array
-  if (Array.isArray(product.images) && product.images.length > 0) {
-    // Find primary image first
-    const primary = product.images.find(img =>
-      typeof img === 'object' && img !== null && img.isPrimary
-    );
-    if (primary?.url) return primary.url;
-
-    const first = product.images[0];
-    if (typeof first === 'string' && first.trim()) return first;
-    if (first && typeof first.url === 'string' && first.url.trim()) return first.url;
-  }
-
-  // 3. Legacy image field
-  if (product.image && typeof product.image === 'string' && product.image.trim()) {
-    return product.image;
-  }
-
-  return null;
+function easeInOutCubic(t) {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 }
 
 export default function ShopByCategory() {
-  // Render the lightweight local rail immediately. Product counts and custom
-  // categories are enhanced after first paint instead of delaying the page.
-  const [categories, setCategories] = useState(getCuratedCategories);
-  const [loading, setLoading] = useState(false);
+  const [isMobileView, setIsMobileView] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia(MOBILE_BREAKPOINT_QUERY).matches
+      : false
+  );
+  const [activeSlide, setActiveSlide] = useState(0);
+  const [hasAutoSlid, setHasAutoSlid] = useState(false);
+  const [isHovered, setIsHovered] = useState(false);
+  const [isFocused, setIsFocused] = useState(false);
+  const [isInteracting, setIsInteracting] = useState(false);
+  const [isAnimatingDesktop, setIsAnimatingDesktop] = useState(false);
+  const [isPageHidden, setIsPageHidden] = useState(() =>
+    typeof document !== 'undefined' ? document.hidden : false
+  );
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      : false
+  );
+  const [dragOffset, setDragOffset] = useState(0);
 
+  const mobileViewportRef = useRef(null);
+  const desktopRailRef = useRef(null);
+  const desktopAnimRafRef = useRef(null);
+  const desktopDragRef = useRef({
+    active: false,
+    startX: 0,
+    startScrollLeft: 0,
+    moved: false,
+  });
+  const mobileDragRef = useRef({
+    active: false,
+    startX: 0,
+    startY: 0,
+    deltaX: 0,
+    isHorizontal: null,
+  });
+  const didSwipeRef = useRef(false);
+  const wheelLockUntilRef = useRef(0);
+
+  const slides = useMemo(
+    () => [
+      CURATED_CATEGORIES.slice(0, SLIDE_1_SIZE),
+      CURATED_CATEGORIES.slice(SLIDE_1_SIZE),
+    ],
+    []
+  );
+
+  const totalSlides = slides.length;
+  const isPaused = isHovered || isFocused || isInteracting || isPageHidden;
+
+  // Sync mobile vs desktop breakpoint
   useEffect(() => {
-    let cancelled = false;
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return undefined;
+    }
+    const mediaQuery = window.matchMedia(MOBILE_BREAKPOINT_QUERY);
+    const handleChange = (event) => setIsMobileView(event.matches);
 
-    const buildCategories = async () => {
-      try {
-        // Keep Firestore and its metadata out of the first home-page paint.
-        const [productService, configService] = await Promise.all([
-          import('../services/productService'),
-          import('../services/configService')
-        ]);
-        const [allProducts, homepageConfig] = await Promise.all([
-          productService.fetchAllActiveProducts(),
-          configService.getHomepageConfig().catch(() => ({}))
-        ]);
-
-        // Get admin-set custom category images from homepage config
-        const adminCategoryImages = homepageConfig?.categoryImages || {};
-
-        // Filter to only active + in-stock products
-        const activeProducts = allProducts.filter(
-          p => p.active !== false
-        );
-
-        // Group by categoryId
-        const categoryMap = {};
-        activeProducts.forEach(product => {
-          const rawCat = (product.categoryId || product.category || '').trim();
-          if (!rawCat) return;
-          const catKey = rawCat.toLowerCase();
-          if (!categoryMap[catKey]) {
-            categoryMap[catKey] = [];
-          }
-          categoryMap[catKey].push(product);
-        });
-
-        // Keep the home category rail fixed. Product uploads must not create a
-        // new category tile automatically; only the curated storefront choices appear.
-        const allCategoryNames = CURATED_CATEGORY_NAMES;
-
-        // Build category entries with representative image
-        const categoryEntries = Array.from(allCategoryNames)
-          .map(name => {
-            const products = categoryMap[name.toLowerCase()] || [];
-            // Prefer the actual product cutout for a catalog-style category rail.
-            let imageUrl = CATEGORY_FALLBACK_IMAGES[name] || getProductImageUrl(products[0]) || adminCategoryImages[name] || null;
-            if (!imageUrl) {
-              const matchedKey = Object.keys(adminCategoryImages).find(k => k.toLowerCase() === name.toLowerCase());
-              if (matchedKey) imageUrl = adminCategoryImages[matchedKey];
-            }
-
-            return {
-              name,
-              imageUrl,
-              fallbackImage: CATEGORY_FALLBACK_IMAGES[name] || null,
-              productCount: products.length
-            };
-          })
-          .filter(cat => cat.imageUrl && !HIDDEN_CATEGORY_NAMES.has(cat.name.toLowerCase()));
-
-        // Sort by preferred display order
-        categoryEntries.sort((a, b) => {
-          const idxA = CATEGORY_DISPLAY_ORDER.indexOf(a.name);
-          const idxB = CATEGORY_DISPLAY_ORDER.indexOf(b.name);
-          const orderA = idxA >= 0 ? idxA : 999;
-          const orderB = idxB >= 0 ? idxB : 999;
-          if (orderA !== orderB) return orderA - orderB;
-          return a.name.localeCompare(b.name);
-        });
-
-        if (!cancelled) {
-          setCategories(categoryEntries);
-        }
-      } catch (err) {
-        console.warn('ShopByCategory: Failed to load categories:', err.message);
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    };
-
-    // Do not compete with the hero and local category assets during startup.
-    const idleId = typeof window.requestIdleCallback === 'function'
-      ? window.requestIdleCallback(buildCategories, { timeout: 1500 })
-      : window.setTimeout(buildCategories, 700);
-
-    return () => {
-      cancelled = true;
-      if (typeof window.cancelIdleCallback === 'function') {
-        window.cancelIdleCallback(idleId);
-      } else {
-        window.clearTimeout(idleId);
-      }
-    };
+    if (typeof mediaQuery.addEventListener === 'function') {
+      mediaQuery.addEventListener('change', handleChange);
+      return () => mediaQuery.removeEventListener('change', handleChange);
+    }
+    mediaQuery.addListener(handleChange);
+    return () => mediaQuery.removeListener(handleChange);
   }, []);
 
-  // Don't render the section at all if no categories after loading
-  if (!loading && categories.length === 0) return null;
+  // Respect user's reduced-motion preference
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return undefined;
+    }
+    const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const handleChange = (event) => setPrefersReducedMotion(event.matches);
+
+    if (typeof mediaQuery.addEventListener === 'function') {
+      mediaQuery.addEventListener('change', handleChange);
+      return () => mediaQuery.removeEventListener('change', handleChange);
+    }
+    mediaQuery.addListener(handleChange);
+    return () => mediaQuery.removeListener(handleChange);
+  }, []);
+
+  // Pause auto-sliding when the browser tab is hidden
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    const handleVisibilityChange = () => setIsPageHidden(document.hidden);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, []);
+
+  const cancelDesktopAnimation = useCallback(() => {
+    if (desktopAnimRafRef.current !== null) {
+      window.cancelAnimationFrame(desktopAnimRafRef.current);
+      desktopAnimRafRef.current = null;
+      setIsAnimatingDesktop(false);
+    }
+  }, []);
+
+  // Cleanup any running animation on unmount
+  useEffect(() => () => cancelDesktopAnimation(), [cancelDesktopAnimation]);
+
+  // One-time automatic horizontal advance after 2 seconds (Desktop: scroll 1-row rail; Mobile: Slide 1 -> Slide 2)
+  useEffect(() => {
+    if (hasAutoSlid || isPaused || prefersReducedMotion) {
+      return undefined;
+    }
+
+    if (isMobileView) {
+      if (totalSlides <= 1 || activeSlide !== 0) return undefined;
+      const timerId = window.setTimeout(() => {
+        setActiveSlide(1);
+        setHasAutoSlid(true);
+      }, AUTO_SLIDE_DELAY_MS);
+      return () => window.clearTimeout(timerId);
+    }
+
+    const rail = desktopRailRef.current;
+    if (!rail) return undefined;
+
+    const timerId = window.setTimeout(() => {
+      const maxScrollLeft = rail.scrollWidth - rail.clientWidth;
+      if (maxScrollLeft <= 0) {
+        setHasAutoSlid(true);
+        return;
+      }
+
+      const startLeft = rail.scrollLeft;
+      const targetLeft = Math.min(maxScrollLeft, startLeft + Math.round(rail.clientWidth * 0.85));
+      if (targetLeft <= startLeft) {
+        setHasAutoSlid(true);
+        return;
+      }
+
+      setHasAutoSlid(true);
+      setIsAnimatingDesktop(true);
+      const startTime = performance.now();
+
+      const step = (now) => {
+        const progress = Math.min(1, (now - startTime) / DESKTOP_SCROLL_DURATION_MS);
+        rail.scrollLeft = startLeft + (targetLeft - startLeft) * easeInOutCubic(progress);
+        if (progress < 1) {
+          desktopAnimRafRef.current = window.requestAnimationFrame(step);
+        } else {
+          desktopAnimRafRef.current = null;
+          setIsAnimatingDesktop(false);
+        }
+      };
+
+      desktopAnimRafRef.current = window.requestAnimationFrame(step);
+    }, AUTO_SLIDE_DELAY_MS);
+
+    return () => window.clearTimeout(timerId);
+  }, [hasAutoSlid, isPaused, prefersReducedMotion, isMobileView, totalSlides, activeSlide]);
+
+  const goToSlide = useCallback(
+    (nextSlide) => {
+      const clamped = Math.max(0, Math.min(totalSlides - 1, nextSlide));
+      setActiveSlide(clamped);
+      setHasAutoSlid(true);
+    },
+    [totalSlides]
+  );
+
+  // Mobile horizontal wheel/trackpad support
+  useEffect(() => {
+    if (!isMobileView) return undefined;
+    const viewport = mobileViewportRef.current;
+    if (!viewport) return undefined;
+
+    const handleWheel = (event) => {
+      const horizontalDelta =
+        Math.abs(event.deltaX) > Math.abs(event.deltaY)
+          ? event.deltaX
+          : event.shiftKey
+            ? event.deltaY
+            : 0;
+
+      if (Math.abs(horizontalDelta) <= 10) return;
+
+      if (Math.abs(event.deltaX) > Math.abs(event.deltaY) * 1.2 || event.shiftKey) {
+        event.preventDefault();
+      }
+
+      const now = Date.now();
+      if (now < wheelLockUntilRef.current) return;
+
+      if (horizontalDelta > 12 && activeSlide < totalSlides - 1) {
+        wheelLockUntilRef.current = now + WHEEL_COOLDOWN_MS;
+        goToSlide(activeSlide + 1);
+      } else if (horizontalDelta < -12 && activeSlide > 0) {
+        wheelLockUntilRef.current = now + WHEEL_COOLDOWN_MS;
+        goToSlide(activeSlide - 1);
+      }
+    };
+
+    viewport.addEventListener('wheel', handleWheel, { passive: false });
+    return () => viewport.removeEventListener('wheel', handleWheel);
+  }, [isMobileView, activeSlide, totalSlides, goToSlide]);
+
+  // Desktop: support Shift+Wheel horizontal scroll + cancel auto-scroll on manual wheel
+  useEffect(() => {
+    if (isMobileView) return undefined;
+    const rail = desktopRailRef.current;
+    if (!rail) return undefined;
+
+    const handleWheel = (event) => {
+      if (Math.abs(event.deltaX) > 2) {
+        cancelDesktopAnimation();
+        setHasAutoSlid(true);
+      } else if (event.shiftKey && Math.abs(event.deltaY) > 2) {
+        event.preventDefault();
+        cancelDesktopAnimation();
+        setHasAutoSlid(true);
+        rail.scrollLeft += event.deltaY;
+      }
+    };
+
+    rail.addEventListener('wheel', handleWheel, { passive: false });
+    return () => rail.removeEventListener('wheel', handleWheel);
+  }, [isMobileView, cancelDesktopAnimation]);
+
+  // Desktop: support mouse click-and-drag horizontal scrolling so users can drag left/right smoothly
+  const handleDesktopMouseDown = useCallback(
+    (event) => {
+      if (event.button !== 0 || isMobileView) return;
+      const rail = desktopRailRef.current;
+      if (!rail) return;
+
+      cancelDesktopAnimation();
+      setHasAutoSlid(true);
+      desktopDragRef.current = {
+        active: true,
+        startX: event.clientX,
+        startScrollLeft: rail.scrollLeft,
+        moved: false,
+      };
+      didSwipeRef.current = false;
+      setIsInteracting(true);
+    },
+    [isMobileView, cancelDesktopAnimation]
+  );
+
+  useEffect(() => {
+    if (isMobileView) return undefined;
+
+    const handleMouseMove = (event) => {
+      const state = desktopDragRef.current;
+      const rail = desktopRailRef.current;
+      if (!state.active || !rail) return;
+
+      const dx = event.clientX - state.startX;
+      if (Math.abs(dx) > 6) {
+        state.moved = true;
+        didSwipeRef.current = true;
+      }
+      if (state.moved) {
+        rail.scrollLeft = state.startScrollLeft - dx;
+      }
+    };
+
+    const handleMouseUp = () => {
+      if (desktopDragRef.current.active) {
+        desktopDragRef.current.active = false;
+        setIsInteracting(false);
+      }
+    };
+
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, [isMobileView]);
+
+  const handleDesktopKeyDown = useCallback(
+    (event) => {
+      const rail = desktopRailRef.current;
+      if (!rail) return;
+      const step = Math.round(rail.clientWidth * 0.45);
+      if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        cancelDesktopAnimation();
+        setHasAutoSlid(true);
+        rail.scrollBy({ left: step, behavior: prefersReducedMotion ? 'auto' : 'smooth' });
+      } else if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        cancelDesktopAnimation();
+        setHasAutoSlid(true);
+        rail.scrollBy({ left: -step, behavior: prefersReducedMotion ? 'auto' : 'smooth' });
+      }
+    },
+    [cancelDesktopAnimation, prefersReducedMotion]
+  );
+
+  // Mobile touch handlers
+  const handleTouchStart = useCallback((event) => {
+    if (event.touches.length !== 1) return;
+    const touch = event.touches[0];
+    mobileDragRef.current = {
+      active: true,
+      startX: touch.clientX,
+      startY: touch.clientY,
+      deltaX: 0,
+      isHorizontal: null,
+    };
+    didSwipeRef.current = false;
+    setIsInteracting(true);
+  }, []);
+
+  const handleTouchMove = useCallback(
+    (event) => {
+      const state = mobileDragRef.current;
+      if (!state.active || event.touches.length !== 1) return;
+
+      const touch = event.touches[0];
+      const dx = touch.clientX - state.startX;
+      const dy = touch.clientY - state.startY;
+
+      if (state.isHorizontal === null && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
+        state.isHorizontal = Math.abs(dx) > Math.abs(dy);
+      }
+
+      if (!state.isHorizontal) return;
+
+      state.deltaX = dx;
+      const atStartEdge = activeSlide === 0 && dx > 0;
+      const atEndEdge = activeSlide === totalSlides - 1 && dx < 0;
+      setDragOffset(atStartEdge || atEndEdge ? dx * 0.25 : dx);
+    },
+    [activeSlide, totalSlides]
+  );
+
+  const handleTouchEnd = useCallback(() => {
+    const state = mobileDragRef.current;
+    if (!state.active) return;
+
+    if (state.isHorizontal && Math.abs(state.deltaX) > SWIPE_THRESHOLD_PX) {
+      if (state.deltaX < 0 && activeSlide < totalSlides - 1) {
+        goToSlide(activeSlide + 1);
+        didSwipeRef.current = true;
+      } else if (state.deltaX > 0 && activeSlide > 0) {
+        goToSlide(activeSlide - 1);
+        didSwipeRef.current = true;
+      }
+    }
+
+    mobileDragRef.current = {
+      active: false,
+      startX: 0,
+      startY: 0,
+      deltaX: 0,
+      isHorizontal: null,
+    };
+    setDragOffset(0);
+    setIsInteracting(false);
+  }, [activeSlide, totalSlides, goToSlide]);
+
+  const handleFocusCapture = useCallback(() => {
+    setIsFocused(true);
+  }, []);
+
+  const handleBlurCapture = useCallback((event) => {
+    if (!event.currentTarget.contains(event.relatedTarget)) {
+      setIsFocused(false);
+    }
+  }, []);
+
+  const handleMobileKeyDown = useCallback(
+    (event) => {
+      if (event.key === 'ArrowRight' && activeSlide < totalSlides - 1) {
+        event.preventDefault();
+        goToSlide(activeSlide + 1);
+      } else if (event.key === 'ArrowLeft' && activeSlide > 0) {
+        event.preventDefault();
+        goToSlide(activeSlide - 1);
+      }
+    },
+    [activeSlide, totalSlides, goToSlide]
+  );
+
+  const handleCardClick = useCallback((event) => {
+    if (didSwipeRef.current) {
+      event.preventDefault();
+      didSwipeRef.current = false;
+    }
+  }, []);
+
+  const trackStyle = useMemo(
+    () => ({
+      transform: `translate3d(calc(-${activeSlide * 100}% + ${dragOffset}px), 0, 0)`,
+      transition: dragOffset !== 0 || prefersReducedMotion ? 'none' : undefined,
+    }),
+    [activeSlide, dragOffset, prefersReducedMotion]
+  );
+
+  const renderCategoryCard = (cat) => (
+    <Link
+      key={cat.name}
+      to={`/shop?category=${encodeURIComponent(cat.name)}`}
+      className="sbc-card"
+      role="listitem"
+      aria-label={`Shop ${cat.name}`}
+      draggable={false}
+      onClick={handleCardClick}
+    >
+      <img
+        src={optimizeImage(cat.imageUrl, { width: 480, quality: 78 })}
+        srcSet={getOptimizedImageSrcSet(cat.imageUrl, [240, 360, 480], 78)}
+        sizes="(max-width: 768px) 30vw, 258px"
+        alt={`${cat.name} collection`}
+        className="sbc-card-bg"
+        loading="eager"
+        decoding="async"
+        draggable={false}
+        onError={(e) => {
+          const image = e.currentTarget;
+          if (cat.fallbackImage && image.dataset.fallbackApplied !== 'true') {
+            image.dataset.fallbackApplied = 'true';
+            image.src = cat.fallbackImage;
+            image.removeAttribute('srcset');
+            return;
+          }
+          image.style.opacity = '0';
+        }}
+      />
+      <div className="sbc-card-info">
+        <span className="sbc-card-name">{cat.name.toUpperCase()}</span>
+      </div>
+    </Link>
+  );
 
   return (
     <section className="sbc-section" aria-label="Shop by Category">
@@ -179,69 +503,74 @@ export default function ShopByCategory() {
           <div className="sbc-heading-line" aria-hidden="true" />
         </div>
 
-        {/* Horizontally scrollable catalog rail */}
-        <div className="sbc-grid" role="list">
-          {loading
-            ? Array.from({ length: 6 }).map((_, i) => (
-              <div key={`skel-${i}`} className="sbc-card sbc-skeleton" role="listitem" aria-hidden="true">
-                <div className="sbc-skeleton-shimmer" />
-              </div>
-            ))
-            : categories.map(cat => (
-              <Link
-                key={cat.name}
-                to={cat.name === 'Accessories' ? '/accessories' : `/shop?category=${encodeURIComponent(cat.name)}`}
-                className="sbc-card"
-                role="listitem"
-                aria-label={`Shop ${cat.name}`}
-              >
-                {/* Product image */}
-                <img
-                  src={optimizeImage(cat.imageUrl, { width: 480, quality: 78 })}
-                  srcSet={getOptimizedImageSrcSet(cat.imageUrl, [240, 360, 480], 78)}
-                  sizes="(max-width: 768px) 30vw, 258px"
-                  alt={`${cat.name} collection`}
-                  className="sbc-card-bg"
-                  loading="lazy"
-                  decoding="async"
-                  onError={(e) => {
-                    const image = e.currentTarget;
-                    if (cat.fallbackImage && image.dataset.fallbackApplied !== 'true') {
-                      image.dataset.fallbackApplied = 'true';
-                      image.src = cat.fallbackImage;
-                      image.removeAttribute('srcset');
-                      return;
-                    }
-                    image.style.opacity = '0';
-                  }}
-                />
-                {/* Category label */}
-                <div className="sbc-card-info">
-                  <span className="sbc-card-name">{cat.name.toUpperCase()}</span>
-                  <span className="sbc-card-count">{cat.productCount} {cat.productCount === 1 ? 'Product' : 'Products'}</span>
-                </div>
-                {/* Hover arrow icon */}
-                <div className="sbc-card-arrow" aria-hidden="true">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M5 12h14" /><path d="m12 5 7 7-7 7" />
-                  </svg>
-                </div>
-              </Link>
-            ))
-          }
-        </div>
+        {isMobileView ? (
+          /* Mobile: 3-column grid with one-time horizontal slide & touch swipe back */
+          <div
+            className="sbc-carousel"
+            role="region"
+            aria-roledescription="carousel"
+            aria-label="Product categories"
+            onMouseEnter={() => setIsHovered(true)}
+            onMouseLeave={() => setIsHovered(false)}
+            onFocusCapture={handleFocusCapture}
+            onBlurCapture={handleBlurCapture}
+            onKeyDown={handleMobileKeyDown}
+            onTouchStart={handleTouchStart}
+            onTouchMove={handleTouchMove}
+            onTouchEnd={handleTouchEnd}
+            onTouchCancel={handleTouchEnd}
+          >
+            <span className="sr-only" aria-live={hasAutoSlid ? 'polite' : 'off'}>
+              Showing category page {activeSlide + 1} of {totalSlides}
+            </span>
 
-        {/* Shop All CTA */}
-        {!loading && categories.length > 0 && (
-          <div className="sbc-footer">
-            <Link to="/shop" className="sbc-shop-all-btn">
-              SHOP ALL
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M5 12h14" /><path d="m12 5 7 7-7 7" />
-              </svg>
-            </Link>
+            <div className="sbc-carousel-viewport" ref={mobileViewportRef}>
+              <div className="sbc-carousel-track" style={trackStyle}>
+                {slides.map((slideCategories, slideIndex) => (
+                  <div
+                    key={`slide-${slideIndex}`}
+                    className="sbc-slide"
+                    role="group"
+                    aria-roledescription="slide"
+                    aria-label={`Categories ${slideIndex + 1} of ${totalSlides}`}
+                    aria-hidden={slideIndex !== activeSlide}
+                    onFocus={() => goToSlide(slideIndex)}
+                  >
+                    <div className="sbc-grid" role="list">
+                      {slideCategories.map(renderCategoryCard)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        ) : (
+          /* Desktop: all 15 categories in 1 horizontal row with one-time auto scroll & left/right scroll */
+          <div
+            ref={desktopRailRef}
+            className={`sbc-grid sbc-desktop-rail${isAnimatingDesktop ? ' sbc-rail--animating' : ''}`}
+            role="list"
+            aria-label="Product categories"
+            onMouseEnter={() => setIsHovered(true)}
+            onMouseLeave={() => setIsHovered(false)}
+            onFocusCapture={handleFocusCapture}
+            onBlurCapture={handleBlurCapture}
+            onMouseDown={handleDesktopMouseDown}
+            onKeyDown={handleDesktopKeyDown}
+          >
+            {CURATED_CATEGORIES.map(renderCategoryCard)}
           </div>
         )}
+
+        {/* Shop All CTA */}
+        <div className="sbc-footer">
+          <Link to="/shop" className="sbc-shop-all-btn">
+            SHOP ALL
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M5 12h14" /><path d="m12 5 7 7-7 7" />
+            </svg>
+          </Link>
+        </div>
       </div>
     </section>
   );
