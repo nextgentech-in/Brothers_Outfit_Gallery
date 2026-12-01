@@ -7,6 +7,8 @@
   background: transparent;
   border-bottom: 1px solid rgba(217, 211, 199, 0.5);
   overflow: hidden;
+  --sbc-row-gap: 22px;
+  --sbc-col-gap: 12px;
 }
 
 .sbc-container {
@@ -52,7 +54,7 @@
   background: #c79b46;
 }
 
-/* ── Desktop: All 15 Categories in 1 Horizontal Row ── */
+/* ── Desktop: All 21 Categories in 1 Horizontal Row ── */
 .sbc-desktop-rail {
   display: flex;
   flex-wrap: nowrap;
@@ -218,7 +220,7 @@
 }
 
 /* ═══════════════════════════════════════════════════════════════
-   MOBILE — 3-COLUMN GRID CAROUSEL (SLIDE 1: 9, SLIDE 2: 6)
+   MOBILE — 3-COLUMN × 3-ROW CAROUSEL (SLIDES: 9, 9, 3)
    ═══════════════════════════════════════════════════════════════ */
 
 @media (max-width: 768px) {
@@ -242,9 +244,14 @@
   .sbc-grid {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 22px 12px;
+    gap: var(--sbc-row-gap) var(--sbc-col-gap);
     width: 100%;
     align-content: start;
+  }
+
+  .sbc-grid--centered {
+    grid-template-columns: repeat(2, calc((100% - 2 * var(--sbc-col-gap)) / 3));
+    justify-content: center;
   }
 
   .sbc-card {
@@ -274,6 +281,11 @@
 }
 
 @media (max-width: 360px) {
+  .sbc-section {
+    --sbc-row-gap: 18px;
+    --sbc-col-gap: 8px;
+  }
+
   .sbc-slide {
     padding: 0 12px 8px;
   }
@@ -284,10 +296,6 @@
 
   .sbc-footer {
     padding: 0 12px;
-  }
-
-  .sbc-grid {
-    gap: 18px 8px;
   }
 
   .sbc-card-name {

@@ -25,17 +25,24 @@ import { normalizeToStandardColor, toColorName } from '../../data/colorMaster.js
 
 const CATEGORY_SIZES_MAP = {
   'KURTA': ['36', '38', '40', '42', '44', '46', 'S', 'M', 'L', 'XL', 'XXL', '3XL'],
+  'KURTA WITH KOTI': ['36', '38', '40', '42', '44', '46', 'S', 'M', 'L', 'XL', 'XXL', '3XL'],
   'SHIRTS': ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL', '5XL', '6XL'],
   'T-SHIRTS': ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', 'Free Size'],
+  'POLO T-SHIRTS': ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', 'Free Size'],
   'JEANS': ['28', '30', '32', '34', '36', '38', '40', '42'],
   'TROUSERS': ['28', '30', '32', '34', '36', '38', '40', '42'],
+  'PAJAMAS': ['S', 'M', 'L', 'XL', 'XXL', '3XL', '36', '38', '40', '42', '44', 'Free Size'],
   'SHORTS': ['28', '30', '32', '34', '36', '38', '40', '42'],
   'JACKETS': ['S', 'M', 'L', 'XL', 'XXL', '3XL'],
   'HOODIES': ['S', 'M', 'L', 'XL', 'XXL', '3XL'],
   'ETHNIC WEAR': ['36', '38', '40', '42', '44', '46', 'M', 'L', 'XL', 'XXL'],
   'VEST': ['S', 'M', 'L', 'XL', 'XXL', '3XL', '75cm', '80cm', '85cm', '90cm', '95cm', '100cm', '105cm', '110cm', 'Free Size'],
   'UNDERWEAR': ['S', 'M', 'L', 'XL', 'XXL', '3XL', '75cm', '80cm', '85cm', '90cm', '95cm', '100cm', '105cm', '110cm', '28', '30', '32', '34', '36', '38', '40'],
+  'UNDERGARMENTS': ['S', 'M', 'L', 'XL', 'XXL', '3XL', '75cm', '80cm', '85cm', '90cm', '95cm', '100cm', '105cm', '110cm', '28', '30', '32', '34', '36', '38', '40'],
+  'SOCKS': ['Free Size', 'Regular (6-10)', 'Large (9-12)', 'Pack of 3', 'Pack of 5'],
   'PERFUMES': ['10ml', '20ml', '30ml', '50ml', '75ml', '100ml', '120ml', '150ml', '200ml'],
+  'ATTAR': ['3ml', '6ml', '10ml', '12ml', '20ml', '30ml'],
+  'DEO': ['100ml', '150ml', '200ml', '250ml'],
   'SLIPPERS': ['6', '7', '8', '9', '10', '11', 'Custom'],
   'WALLETS': ['Standard', 'Slim', 'Bifold', 'Trifold'],
   'WATCHES': ['Standard', 'Dial 40mm', 'Dial 42mm', 'Adjustable Strap'],
@@ -47,18 +54,25 @@ const CATEGORY_SIZES_MAP = {
 
 const SUB_CATEGORY_MAP = {
   'KURTA': ['LAKHNAVI KURTA', 'PRINTED KURTA', 'DAMAN WORK KURTA', 'PLAIN KURTA', 'KACHI WORK KURTA', 'BANDHANI KURTA', 'KOTI KURTA', 'EMBROIDERY KURTA'],
+  'KURTA WITH KOTI': ['KOTI KURTA', 'NEHRU JACKET SET', 'FESTIVE KURTA SET'],
   'T-SHIRTS': ['OVERSIZED', 'REGULAR FIT', 'SLIM FIT', 'POLO', 'GRAPHIC', 'DROP SHOULDER', 'ACID WASH', 'HENLEY', 'FULL SLEEVE', 'FULL SLEEVE COLLAR'],
+  'POLO T-SHIRTS': ['CLASSIC POLO', 'PIQUE POLO', 'KNIT POLO', 'ZIPPER POLO', 'TIPPING POLO', 'FULL SLEEVE POLO'],
   'SHIRTS': ['CASUAL', 'FORMAL', 'PRINTED', 'LINEN', 'DENIM', 'OXFORD', 'MANDARIN COLLAR', 'HALF SLEEVE'],
   'JEANS': ['SKINNY', 'SLIM FIT', 'REGULAR', 'BAGGY', 'WIDE LEG', 'RIPPED', 'BOOTCUT', 'TAPERED', 'MOM FIT', 'STRAIGHT FIT', 'NARROW FIT'],
   'TROUSERS': ['CARGO', 'CHINO', 'JOGGER', 'FORMAL', 'PLEATED', 'STRAIGHT FIT', 'SLIM FIT'],
+  'PAJAMAS': ['COTTON PAJAMA', 'LOUNGE PAJAMA', 'ALIGARHI PAJAMA', 'CHURIDAR PAJAMA'],
   'SHORTS': ['CARGO', 'CHINO', 'DENIM', 'SPORTS', 'CASUAL', 'BERMUDA', 'RUNNING'],
   'JACKETS': ['BOMBER', 'DENIM', 'PUFFER', 'WINDBREAKER', 'VARSITY', 'LEATHER', 'QUILTED'],
   'HOODIES': ['PULLOVER', 'ZIP-UP', 'CROPPED', 'OVERSIZED', 'SLEEVELESS', 'GRAPHIC'],
   'ETHNIC WEAR': ['KURTA', 'LAKHNAVI KURTA', 'PRINTED KURTA', 'DAMAN WORK KURTA', 'PLAIN KURTA', 'KACHI WORK KURTA', 'BANDHANI KURTA', 'KOTI KURTA', 'EMBROIDERY KURTA', 'SHERWANI', 'PATHANI SUIT', 'NEHRU JACKET', 'DHOTI SET'],
   'VEST': ['PLAIN', 'LINING', 'COLORING'],
   'UNDERWEAR': ['LONG TRUNK', 'MINI TRUNK', 'BRIEF'],
+  'UNDERGARMENTS': ['LONG TRUNK', 'MINI TRUNK', 'BRIEF', 'VEST'],
+  'SOCKS': ['CREW SOCKS', 'ANKLE SOCKS', 'NO-SHOW SOCKS', 'FORMAL SOCKS'],
   'SLIPPERS': ['SLIDES', 'FLIP FLOPS', 'SPORTS', 'CASUAL', 'PLATFORM', 'MEMORY FOAM'],
   'PERFUMES': ['EAU DE PARFUM', 'EAU DE TOILETTE', 'BODY SPRAY', 'APPAREL SPRAY', 'ATTAR', 'AIR FRESHENER', 'ROOM FRESHENER', 'DEODORANT', 'GIFT SET'],
+  'ATTAR': ['ROLL-ON ATTAR', 'OUD ATTAR', 'FLORAL ATTAR', 'MUSK ATTAR'],
+  'DEO': ['BODY SPRAY', 'DEODORANT', 'NO GAS DEO'],
   'WALLETS': ['BIFOLD', 'TRIFOLD', 'CARD HOLDER', 'MONEY CLIP', 'CHAIN WALLET'],
   'WATCHES': ['ANALOG', 'DIGITAL', 'SMART WATCH', 'CHRONOGRAPH', 'DRESS WATCH'],
   'BELTS': ['LEATHER', 'CANVAS', 'REVERSIBLE', 'AUTO-LOCK', 'BRAIDED'],
@@ -68,9 +82,15 @@ const SUB_CATEGORY_MAP = {
 
 const COMMON_BATCH_SIZES = {
   'KURTA': ['36', '38', '40', '42', '44', '46'],
+  'KURTA WITH KOTI': ['36', '38', '40', '42', '44', '46'],
+  'PAJAMAS': ['S', 'M', 'L', 'XL', 'XXL'],
   'VEST': ['S', 'M', 'L', 'XL', 'XXL'],
   'UNDERWEAR': ['S', 'M', 'L', 'XL', 'XXL'],
+  'UNDERGARMENTS': ['S', 'M', 'L', 'XL', 'XXL'],
+  'SOCKS': ['Free Size', 'Regular (6-10)', 'Pack of 3'],
   'PERFUMES': ['30ml', '50ml', '100ml'],
+  'ATTAR': ['6ml', '10ml', '12ml'],
+  'DEO': ['150ml', '200ml'],
   'JEANS': ['30', '32', '34', '36', '38'],
   'TROUSERS': ['30', '32', '34', '36', '38'],
   'SHORTS': ['30', '32', '34', '36', '38'],
@@ -85,24 +105,29 @@ const COMMON_BATCH_SIZES = {
 
 const BASE_CATEGORIES = [
   'KURTA',
+  'KURTA WITH KOTI',
   'SHIRTS',
   'T-SHIRTS',
+  'POLO T-SHIRTS',
   'JEANS',
   'TROUSERS',
-  'SHORTS',
+  'PAJAMAS',
   'JACKETS',
   'HOODIES',
-  'ETHNIC WEAR',
+  'SHORTS',
+  'SLIPPERS',
+  'WALLETS',
+  'BELTS',
+  'SUNGLASSES',
+  'CAPS',
+  'UNDERGARMENTS',
+  'SOCKS',
+  'PERFUMES',
+  'ATTAR',
+  'DEO',
   'VEST',
   'UNDERWEAR',
-  'PERFUMES',
-  'WALLETS',
-  'SLIPPERS',
-  'WATCHES',
-  'BELTS',
-  'CAPS',
-  'SUNGLASSES',
-  'ACCESSORIES'
+  'WATCHES'
 ];
 // Prebuilt size guide templates per category
 const SIZE_GUIDE_TEMPLATES = {
@@ -117,6 +142,17 @@ const SIZE_GUIDE_TEMPLATES = {
     ]
   },
   'T-SHIRTS': {
+    columns: ['Size', 'Chest (in)', 'Length (in)', 'Shoulder (in)', 'Sleeve (in)'],
+    rows: [
+      ['S', '', '', '', ''],
+      ['M', '', '', '', ''],
+      ['L', '', '', '', ''],
+      ['XL', '', '', '', ''],
+      ['XXL', '', '', '', ''],
+      ['3XL', '', '', '', ''],
+    ]
+  },
+  'POLO T-SHIRTS': {
     columns: ['Size', 'Chest (in)', 'Length (in)', 'Shoulder (in)', 'Sleeve (in)'],
     rows: [
       ['S', '', '', '', ''],
@@ -196,6 +232,17 @@ const SIZE_GUIDE_TEMPLATES = {
       ['XXL', '46', '46', '19', '26'],
     ]
   },
+  'KURTA WITH KOTI': {
+    columns: ['Size', 'Chest (in)', 'Length (in)', 'Shoulder (in)', 'Sleeve (in)'],
+    rows: [
+      ['36', '38', '40', '17', '24'],
+      ['38', '40', '42', '17.5', '24.5'],
+      ['40', '42', '44', '18', '25'],
+      ['42', '44', '45', '18.5', '25.5'],
+      ['44', '46', '46', '19', '26'],
+      ['46', '48', '46', '19.5', '26'],
+    ]
+  },
   'ETHNIC WEAR': {
     columns: ['Size', 'Chest (in)', 'Length (in)', 'Shoulder (in)', 'Sleeve (in)'],
     rows: [
@@ -249,6 +296,27 @@ const SIZE_GUIDE_TEMPLATES = {
       ['XL (90cm)', '34-36', '85-90'],
       ['XXL (95cm)', '36-38', '90-95'],
       ['3XL (100cm)', '38-40', '95-100'],
+    ]
+  },
+  'UNDERGARMENTS': {
+    columns: ['Size', 'Waist (in)', 'Waist (cm)'],
+    rows: [
+      ['S (75cm)', '28-30', '70-75'],
+      ['M (80cm)', '30-32', '75-80'],
+      ['L (85cm)', '32-34', '80-85'],
+      ['XL (90cm)', '34-36', '85-90'],
+      ['XXL (95cm)', '36-38', '90-95'],
+      ['3XL (100cm)', '38-40', '95-100'],
+    ]
+  },
+  'PAJAMAS': {
+    columns: ['Size', 'Waist (in)', 'Length (in)'],
+    rows: [
+      ['S', '28-30', '39'],
+      ['M', '30-32', '40'],
+      ['L', '32-34', '41'],
+      ['XL', '34-36', '42'],
+      ['XXL', '36-38', '42.5'],
     ]
   },
   'DEFAULT': {
@@ -2201,7 +2269,7 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
                 </p>
               </div>
               <span style={{ padding: '4px 10px', background: '#f1f5f9', color: '#0f172a', borderRadius: '6px', fontSize: '12px', fontWeight: 700, border: '1px solid #cbd5e1' }}>
-                Mode: {formData.categoryId || 'SHIRTS'} ({((formData.categoryId || '').toLowerCase().includes('perfume')) ? 'Volumes in ml' : ((formData.categoryId || '').toUpperCase() === 'JEANS' || (formData.categoryId || '').toUpperCase() === 'TROUSERS') ? 'Waist Inches' : 'Apparel / Standard'})
+                Mode: {formData.categoryId || 'SHIRTS'} ({(/perfume|attar|deo/i.test(formData.categoryId || '')) ? 'Volumes in ml' : ((formData.categoryId || '').toUpperCase() === 'JEANS' || (formData.categoryId || '').toUpperCase() === 'TROUSERS') ? 'Waist Inches' : 'Apparel / Standard'})
               </span>
             </div>
 

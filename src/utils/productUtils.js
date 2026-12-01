@@ -12,10 +12,10 @@ export function isClothingProduct(product) {
   const category = (product.categoryId || product.category || '').toLowerCase();
   const name = (product.name || '').toLowerCase();
 
-  // Non-clothing category keywords (Accessories, Watches, Belts, Sunglasses, Wallets, Perfumes, Bags, Caps)
+  // Non-clothing category keywords (Accessories, Watches, Belts, Sunglasses, Wallets, Perfumes, Attar, Deo, Slippers, Socks, Bags, Caps)
   const nonClothingKeywords = [
-    'accessori', 'watch', 'belt', 'cap', 'sunglass', 'wallet', 
-    'perfume', 'bag', 'jewel', 'goggle', 'fragrance', 'tie', 'wallet'
+    'accessori', 'watch', 'belt', 'cap', 'sunglass', 'wallet',
+    'perfume', 'attar', 'deo', 'bag', 'jewel', 'goggle', 'fragrance', 'tie', 'slipper', 'sock'
   ];
 
   const isNonClothingCategory = nonClothingKeywords.some(k => category.includes(k) || name.includes(k));
@@ -25,8 +25,9 @@ export function isClothingProduct(product) {
 
   // Clothing category keywords
   const clothingKeywords = [
-    'shirt', 't-shirt', 'tee', 'pant', 'jean', 'jacket', 'hoodie', 
-    'sweatshirt', 'dress', 'cloth', 'wear', 'short', 'suit', 'kurta', 
+    'shirt', 't-shirt', 'polo', 'tee', 'pant', 'jean', 'jacket', 'hoodie',
+    'sweatshirt', 'dress', 'cloth', 'wear', 'short', 'suit', 'kurta', 'koti',
+    'pajama', 'pyjama', 'undergarment', 'underwear', 'trunk', 'brief',
     'top', 'bottom', 'oversized', 'trouser', 'denim', 'blazer'
   ];
 

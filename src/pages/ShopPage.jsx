@@ -9,25 +9,30 @@ import { normalizeToStandardColor } from '../data/colorMaster.js';
 import SEO from '../components/common/SEO';
 import './ShopPage.css';
 
-const CATEGORIES = ['All', 'KURTA', 'T-SHIRTS', 'SHIRTS', 'JEANS', 'TROUSERS', 'SHORTS', 'JACKETS', 'HOODIES', 'ETHNIC WEAR', 'VEST', 'UNDERWEAR', 'SLIPPERS', 'PERFUMES', 'CAPS', 'SUNGLASSES', 'ACCESSORIES', 'WATCHES', 'WALLETS', 'BELTS'];
+const CATEGORIES = ['All', 'KURTA', 'KURTA WITH KOTI', 'SHIRTS', 'T-SHIRTS', 'POLO T-SHIRTS', 'JEANS', 'TROUSERS', 'PAJAMAS', 'JACKETS', 'HOODIES', 'SHORTS', 'SLIPPERS', 'WALLETS', 'BELTS', 'SUNGLASSES', 'CAPS', 'UNDERGARMENTS', 'SOCKS', 'PERFUMES', 'ATTAR', 'DEO', 'VEST', 'UNDERWEAR', 'WATCHES'];
 
 const SUB_CATEGORIES = {
   'KURTA': ['All', 'LAKHNAVI KURTA', 'PRINTED KURTA', 'DAMAN WORK KURTA', 'PLAIN KURTA', 'KACHI WORK KURTA', 'BANDHANI KURTA', 'KOTI KURTA', 'EMBROIDERY KURTA'],
+  'KURTA WITH KOTI': ['All', 'KOTI KURTA', 'NEHRU JACKET SET', 'FESTIVE KURTA SET'],
   'T-SHIRTS': ['All', 'OVERSIZED', 'REGULAR FIT', 'SLIM FIT', 'POLO', 'GRAPHIC', 'DROP SHOULDER', 'ACID WASH', 'HENLEY', 'FULL SLEEVE', 'FULL SLEEVE COLLAR'],
+  'POLO T-SHIRTS': ['All', 'CLASSIC POLO', 'PIQUE POLO', 'KNIT POLO', 'ZIPPER POLO', 'TIPPING POLO', 'FULL SLEEVE POLO'],
   'SHIRTS': ['All', 'CASUAL', 'FORMAL', 'PRINTED', 'LINEN', 'DENIM', 'OXFORD', 'MANDARIN COLLAR', 'HALF SLEEVE'],
   'JEANS': ['All', 'SKINNY', 'SLIM FIT', 'REGULAR', 'BAGGY', 'WIDE LEG', 'RIPPED', 'BOOTCUT', 'TAPERED'],
   'TROUSERS': ['All', 'CARGO', 'CHINO', 'JOGGER', 'FORMAL', 'PLEATED', 'STRAIGHT FIT', 'SLIM FIT'],
+  'PAJAMAS': ['All', 'COTTON PAJAMA', 'LOUNGE PAJAMA', 'ALIGARHI PAJAMA', 'CHURIDAR PAJAMA'],
   'SHORTS': ['All', 'CARGO', 'CHINO', 'DENIM', 'SPORTS', 'CASUAL', 'BERMUDA', 'RUNNING'],
   'JACKETS': ['All', 'BOMBER', 'DENIM', 'PUFFER', 'WINDBREAKER', 'VARSITY', 'LEATHER', 'QUILTED'],
   'HOODIES': ['All', 'PULLOVER', 'ZIP-UP', 'CROPPED', 'OVERSIZED', 'SLEEVELESS', 'GRAPHIC'],
-  'ETHNIC WEAR': ['All', 'KURTA', 'LAKHNAVI KURTA', 'PRINTED KURTA', 'DAMAN WORK KURTA', 'PLAIN KURTA', 'KACHI WORK KURTA', 'BANDHANI KURTA', 'KOTI KURTA', 'EMBROIDERY KURTA', 'SHERWANI', 'PATHANI SUIT', 'NEHRU JACKET', 'DHOTI SET'],
   'VEST': ['All', 'PLAIN', 'LINING', 'COLORING'],
   'UNDERWEAR': ['All', 'LONG TRUNK', 'MINI TRUNK', 'BRIEF'],
+  'UNDERGARMENTS': ['All', 'LONG TRUNK', 'MINI TRUNK', 'BRIEF', 'VEST'],
+  'SOCKS': ['All', 'CREW SOCKS', 'ANKLE SOCKS', 'NO-SHOW SOCKS', 'FORMAL SOCKS'],
   'SLIPPERS': ['All', 'SLIDES', 'FLIP FLOPS', 'SPORTS', 'CASUAL', 'PLATFORM', 'MEMORY FOAM'],
   'PERFUMES': ['All', 'EAU DE PARFUM', 'EAU DE TOILETTE', 'BODY SPRAY', 'APPAREL SPRAY', 'ATTAR', 'AIR FRESHENER', 'ROOM FRESHENER'],
+  'ATTAR': ['All', 'ROLL-ON ATTAR', 'OUD ATTAR', 'FLORAL ATTAR', 'MUSK ATTAR'],
+  'DEO': ['All', 'BODY SPRAY', 'DEODORANT', 'NO GAS DEO'],
   'CAPS': ['All', 'BASEBALL CAP', 'SNAPBACK', 'TRUCKER HAT', 'BEANIE', 'BUCKET HAT', 'VISOR', 'DAD HAT'],
   'SUNGLASSES': ['All', 'AVIATOR', 'WAYFARER', 'ROUND', 'SQUARE', 'POLARIZED', 'CLUBMASTER', 'SPORT', 'HEXAGONAL'],
-  'ACCESSORIES': ['All', 'CAP', 'BELT', 'SUNGLASSES', 'BRACELET', 'RING', 'CHAIN', 'KEYCHAIN'],
   'WATCHES': ['All', 'ANALOG', 'DIGITAL', 'SMART WATCH', 'CHRONOGRAPH'],
   'WALLETS': ['All', 'BIFOLD', 'TRIFOLD', 'CARD HOLDER', 'MONEY CLIP'],
   'BELTS': ['All', 'LEATHER', 'CANVAS', 'REVERSIBLE', 'AUTO-LOCK'],
@@ -200,6 +205,24 @@ export default function ShopPage() {
         const pSub = String(p.subCategory || '').toLowerCase().trim();
         if (catLower === 'kurta') {
           return pCat === 'kurta' || pCatId === 'kurta' || pSub.includes('kurta') || (pCat.includes('ethnic') && pSub.includes('kurta'));
+        }
+        if (catLower === 'kurta with koti') {
+          return pCat === 'kurta with koti' || pCatId === 'kurta with koti' || pSub.includes('koti');
+        }
+        if (catLower === 'polo t-shirts') {
+          return pCat === 'polo t-shirts' || pCatId === 'polo t-shirts' || pCat === 'polo' || pCatId === 'polo' || pSub.includes('polo');
+        }
+        if (catLower === 'pajamas') {
+          return pCat === 'pajamas' || pCatId === 'pajamas' || pCat === 'pyjamas' || pCatId === 'pyjamas' || pSub.includes('pajama') || pSub.includes('pyjama');
+        }
+        if (catLower === 'undergarments') {
+          return pCat === 'undergarments' || pCatId === 'undergarments' || pCat === 'underwear' || pCatId === 'underwear' || pCat === 'vest' || pCatId === 'vest';
+        }
+        if (catLower === 'attar') {
+          return pCat === 'attar' || pCatId === 'attar' || pSub.includes('attar');
+        }
+        if (catLower === 'deo') {
+          return pCat === 'deo' || pCatId === 'deo' || pCat === 'deodorant' || pCatId === 'deodorant' || pSub.includes('deo') || pSub.includes('body spray');
         }
         return pCat === catLower || pCatId === catLower;
       });

@@ -3,48 +3,60 @@ import { Link } from 'react-router-dom';
 import { getOptimizedImageSrcSet, optimizeImage } from '../utils/imageUtils';
 import './ShopByCategory.css';
 
-// Exact storefront display priority:
-// Slide 1 (1-9): Kurta, Shirts, T-Shirts, Jeans, Trousers, Jackets, Hoodies, Shorts, Ethnic Wear
-// Slide 2 (10-15): Perfumes, Wallets, Belts, Sunglasses, Caps, Slippers
+// Exact 21-category storefront priority order:
+// Desktop (>768px): All 21 categories in 1 horizontal row
+// Mobile (<=768px): 3 slides of 3x3 grid (9, 9, 3)
 const CATEGORY_DISPLAY_ORDER = [
   'Kurta',
+  'Kurta With Koti',
   'Shirts',
   'T-Shirts',
+  'Polo T-Shirts',
   'Jeans',
   'Trousers',
+  'Pajamas',
   'Jackets',
   'Hoodies',
   'Shorts',
-  'Ethnic Wear',
-  'Perfumes',
+  'Slippers',
   'Wallets',
   'Belts',
   'Sunglasses',
   'Caps',
-  'Slippers',
+  'Undergarments',
+  'Socks',
+  'Perfumes',
+  'Attar',
+  'Deo',
 ];
 
 const CATEGORY_FALLBACK_IMAGES = {
   Kurta: '/images/category-rail/kurta-cutout.png',
+  'Kurta With Koti': '/images/category-rail/kurta-with-koti-cutout.png',
   Shirts: '/images/category-rail/shirts-cutout-v2.png',
   'T-Shirts': '/images/category-rail/tshirts-cutout.png',
+  'Polo T-Shirts': '/images/category-rail/polo-tshirts-cutout.png',
   Jeans: '/images/category-rail/jeans-cutout.png',
   Trousers: '/images/category-rail/trousers-cutout.png',
+  Pajamas: '/images/category-rail/pajamas-cutout.png',
   Jackets: '/images/category-rail/jackets-cutout.png',
   Hoodies: '/images/category-rail/hoodies-cutout.png',
   Shorts: '/images/category-rail/shorts-cutout.png',
-  'Ethnic Wear': '/images/category-rail/ethnic-wear-cutout.png',
-  Perfumes: '/images/category-rail/perfumes-cutout.png',
+  Slippers: '/images/category-rail/slippers-cutout.png',
   Wallets: '/images/category-rail/wallets-cutout.png',
   Belts: '/images/category-rail/belts-cutout.png',
   Sunglasses: '/images/category-rail/sunglasses-cutout.png',
   Caps: '/images/category-rail/caps-cutout.png',
-  Slippers: '/images/category-rail/slippers-cutout.png',
+  Undergarments: '/images/category-rail/undergarments-cutout.png',
+  Socks: '/images/category-rail/socks-cutout.png',
+  Perfumes: '/images/category-rail/perfumes-cutout.png',
+  Attar: '/images/category-rail/attar-cutout.png',
+  Deo: '/images/category-rail/deo-cutout.png',
 };
 
-const SLIDE_1_SIZE = 9;
-const AUTO_SLIDE_DELAY_MS = 2000;
-const DESKTOP_SCROLL_DURATION_MS = 650;
+const SLIDE_SIZE = 9;
+const AUTO_SLIDE_INTERVAL_MS = 2000;
+const DESKTOP_SCROLL_DURATION_MS = 480;
 const SWIPE_THRESHOLD_PX = 40;
 const WHEEL_COOLDOWN_MS = 520;
 const MOBILE_BREAKPOINT_QUERY = '(max-width: 768px)';
@@ -66,7 +78,6 @@ export default function ShopByCategory() {
       : false
   );
   const [activeSlide, setActiveSlide] = useState(0);
-  const [hasAutoSlid, setHasAutoSlid] = useState(false);
   const [isHovered, setIsHovered] = useState(false);
   const [isFocused, setIsFocused] = useState(false);
   const [isInteracting, setIsInteracting] = useState(false);
@@ -102,8 +113,9 @@ export default function ShopByCategory() {
 
   const slides = useMemo(
     () => [
-      CURATED_CATEGORIES.slice(0, SLIDE_1_SIZE),
-      CURATED_CATEGORIES.slice(SLIDE_1_SIZE),
+      CURATED_CATEGORIES.slice(0, SLIDE_SIZE),
+      CURATED_CATEGORIES.slice(SLIDE_SIZE, SLIDE_SIZE * 2),
+      CURATED_CATEGORIES.slice(SLIDE_SIZE * 2),
     ],
     []
   );
@@ -111,7 +123,6 @@ export default function ShopByCategory() {
   const totalSlides = slides.length;
   const isPaused = isHovered || isFocused || isInteracting || isPageHidden;
 
-  // Sync mobile vs desktop breakpoint
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
       return undefined;
@@ -127,7 +138,6 @@ export default function ShopByCategory() {
     return () => mediaQuery.removeListener(handleChange);
   }, []);
 
-  // Respect user's reduced-motion preference
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
       return undefined;
@@ -143,7 +153,6 @@ export default function ShopByCategory() {
     return () => mediaQuery.removeListener(handleChange);
   }, []);
 
-  // Pause auto-sliding when the browser tab is hidden
   useEffect(() => {
     if (typeof document === 'undefined') return undefined;
     const handleVisibilityChange = () => setIsPageHidden(document.hidden);
@@ -159,42 +168,18 @@ export default function ShopByCategory() {
     }
   }, []);
 
-  // Cleanup any running animation on unmount
   useEffect(() => () => cancelDesktopAnimation(), [cancelDesktopAnimation]);
 
-  // One-time automatic horizontal advance after 2 seconds (Desktop: scroll 1-row rail; Mobile: Slide 1 -> Slide 2)
-  useEffect(() => {
-    if (hasAutoSlid || isPaused || prefersReducedMotion) {
-      return undefined;
-    }
-
-    if (isMobileView) {
-      if (totalSlides <= 1 || activeSlide !== 0) return undefined;
-      const timerId = window.setTimeout(() => {
-        setActiveSlide(1);
-        setHasAutoSlid(true);
-      }, AUTO_SLIDE_DELAY_MS);
-      return () => window.clearTimeout(timerId);
-    }
-
-    const rail = desktopRailRef.current;
-    if (!rail) return undefined;
-
-    const timerId = window.setTimeout(() => {
-      const maxScrollLeft = rail.scrollWidth - rail.clientWidth;
-      if (maxScrollLeft <= 0) {
-        setHasAutoSlid(true);
-        return;
-      }
+  // Smoothly animate desktop 1-row horizontal scroll to a target offset
+  const animateDesktopScrollTo = useCallback(
+    (targetLeft) => {
+      const rail = desktopRailRef.current;
+      if (!rail) return;
+      cancelDesktopAnimation();
 
       const startLeft = rail.scrollLeft;
-      const targetLeft = Math.min(maxScrollLeft, startLeft + Math.round(rail.clientWidth * 0.85));
-      if (targetLeft <= startLeft) {
-        setHasAutoSlid(true);
-        return;
-      }
+      if (Math.abs(targetLeft - startLeft) < 2) return;
 
-      setHasAutoSlid(true);
       setIsAnimatingDesktop(true);
       const startTime = performance.now();
 
@@ -210,21 +195,53 @@ export default function ShopByCategory() {
       };
 
       desktopAnimRafRef.current = window.requestAnimationFrame(step);
-    }, AUTO_SLIDE_DELAY_MS);
+    },
+    [cancelDesktopAnimation]
+  );
 
-    return () => window.clearTimeout(timerId);
-  }, [hasAutoSlid, isPaused, prefersReducedMotion, isMobileView, totalSlides, activeSlide]);
+  // Infinite 2-second auto-advance:
+  // Mobile: 3-slide carousel (Slide 1 -> Slide 2 -> Slide 3 -> Slide 1)
+  // Desktop: 1-row horizontal rail scrolling smoothly across all 21 categories and wrapping cleanly
+  useEffect(() => {
+    if (isPaused || prefersReducedMotion) {
+      return undefined;
+    }
+
+    if (isMobileView) {
+      if (totalSlides <= 1) return undefined;
+      const intervalId = window.setInterval(() => {
+        setActiveSlide((prev) => (prev + 1) % totalSlides);
+      }, AUTO_SLIDE_INTERVAL_MS);
+      return () => window.clearInterval(intervalId);
+    }
+
+    const intervalId = window.setInterval(() => {
+      const rail = desktopRailRef.current;
+      if (!rail) return;
+      const maxScrollLeft = rail.scrollWidth - rail.clientWidth;
+      if (maxScrollLeft <= 4) return;
+
+      const stepPx = Math.max(260, Math.round(rail.clientWidth * 0.72));
+      const nextLeft =
+        rail.scrollLeft >= maxScrollLeft - 8
+          ? 0
+          : Math.min(maxScrollLeft, rail.scrollLeft + stepPx);
+
+      animateDesktopScrollTo(nextLeft);
+    }, AUTO_SLIDE_INTERVAL_MS);
+
+    return () => window.clearInterval(intervalId);
+  }, [isPaused, prefersReducedMotion, isMobileView, totalSlides, animateDesktopScrollTo]);
 
   const goToSlide = useCallback(
     (nextSlide) => {
-      const clamped = Math.max(0, Math.min(totalSlides - 1, nextSlide));
-      setActiveSlide(clamped);
-      setHasAutoSlid(true);
+      const wrapped = ((nextSlide % totalSlides) + totalSlides) % totalSlides;
+      setActiveSlide(wrapped);
     },
     [totalSlides]
   );
 
-  // Mobile horizontal wheel/trackpad support
+  // Mobile horizontal trackpad/wheel support
   useEffect(() => {
     if (!isMobileView) return undefined;
     const viewport = mobileViewportRef.current;
@@ -260,7 +277,7 @@ export default function ShopByCategory() {
     return () => viewport.removeEventListener('wheel', handleWheel);
   }, [isMobileView, activeSlide, totalSlides, goToSlide]);
 
-  // Desktop: support Shift+Wheel horizontal scroll + cancel auto-scroll on manual wheel
+  // Desktop: support Shift+Wheel and cancel auto-animation on manual horizontal scroll
   useEffect(() => {
     if (isMobileView) return undefined;
     const rail = desktopRailRef.current;
@@ -269,11 +286,9 @@ export default function ShopByCategory() {
     const handleWheel = (event) => {
       if (Math.abs(event.deltaX) > 2) {
         cancelDesktopAnimation();
-        setHasAutoSlid(true);
       } else if (event.shiftKey && Math.abs(event.deltaY) > 2) {
         event.preventDefault();
         cancelDesktopAnimation();
-        setHasAutoSlid(true);
         rail.scrollLeft += event.deltaY;
       }
     };
@@ -282,7 +297,7 @@ export default function ShopByCategory() {
     return () => rail.removeEventListener('wheel', handleWheel);
   }, [isMobileView, cancelDesktopAnimation]);
 
-  // Desktop: support mouse click-and-drag horizontal scrolling so users can drag left/right smoothly
+  // Desktop mouse click-and-drag horizontal scroll
   const handleDesktopMouseDown = useCallback(
     (event) => {
       if (event.button !== 0 || isMobileView) return;
@@ -290,7 +305,6 @@ export default function ShopByCategory() {
       if (!rail) return;
 
       cancelDesktopAnimation();
-      setHasAutoSlid(true);
       desktopDragRef.current = {
         active: true,
         startX: event.clientX,
@@ -344,12 +358,10 @@ export default function ShopByCategory() {
       if (event.key === 'ArrowRight') {
         event.preventDefault();
         cancelDesktopAnimation();
-        setHasAutoSlid(true);
         rail.scrollBy({ left: step, behavior: prefersReducedMotion ? 'auto' : 'smooth' });
       } else if (event.key === 'ArrowLeft') {
         event.preventDefault();
         cancelDesktopAnimation();
-        setHasAutoSlid(true);
         rail.scrollBy({ left: -step, behavior: prefersReducedMotion ? 'auto' : 'smooth' });
       }
     },
@@ -431,15 +443,15 @@ export default function ShopByCategory() {
 
   const handleMobileKeyDown = useCallback(
     (event) => {
-      if (event.key === 'ArrowRight' && activeSlide < totalSlides - 1) {
+      if (event.key === 'ArrowRight') {
         event.preventDefault();
         goToSlide(activeSlide + 1);
-      } else if (event.key === 'ArrowLeft' && activeSlide > 0) {
+      } else if (event.key === 'ArrowLeft') {
         event.preventDefault();
         goToSlide(activeSlide - 1);
       }
     },
-    [activeSlide, totalSlides, goToSlide]
+    [activeSlide, goToSlide]
   );
 
   const handleCardClick = useCallback((event) => {
@@ -504,7 +516,7 @@ export default function ShopByCategory() {
         </div>
 
         {isMobileView ? (
-          /* Mobile: 3-column grid with one-time horizontal slide & touch swipe back */
+          /* Mobile: 3-column × 3-row 3-slide horizontal carousel */
           <div
             className="sbc-carousel"
             role="region"
@@ -520,32 +532,38 @@ export default function ShopByCategory() {
             onTouchEnd={handleTouchEnd}
             onTouchCancel={handleTouchEnd}
           >
-            <span className="sr-only" aria-live={hasAutoSlid ? 'polite' : 'off'}>
-              Showing category page {activeSlide + 1} of {totalSlides}
+            <span className="sr-only" aria-live={isPaused ? 'polite' : 'off'}>
+              Showing category slide {activeSlide + 1} of {totalSlides}
             </span>
 
             <div className="sbc-carousel-viewport" ref={mobileViewportRef}>
               <div className="sbc-carousel-track" style={trackStyle}>
-                {slides.map((slideCategories, slideIndex) => (
-                  <div
-                    key={`slide-${slideIndex}`}
-                    className="sbc-slide"
-                    role="group"
-                    aria-roledescription="slide"
-                    aria-label={`Categories ${slideIndex + 1} of ${totalSlides}`}
-                    aria-hidden={slideIndex !== activeSlide}
-                    onFocus={() => goToSlide(slideIndex)}
-                  >
-                    <div className="sbc-grid" role="list">
-                      {slideCategories.map(renderCategoryCard)}
+                {slides.map((slideCategories, slideIndex) => {
+                  const isPartialSlide = slideCategories.length < 3;
+                  return (
+                    <div
+                      key={`slide-${slideIndex}`}
+                      className={`sbc-slide${isPartialSlide ? ' sbc-slide--centered' : ''}`}
+                      role="group"
+                      aria-roledescription="slide"
+                      aria-label={`Categories ${slideIndex + 1} of ${totalSlides}`}
+                      aria-hidden={slideIndex !== activeSlide}
+                      onFocus={() => setActiveSlide(slideIndex)}
+                    >
+                      <div
+                        className={`sbc-grid${isPartialSlide ? ' sbc-grid--centered' : ''}`}
+                        role="list"
+                      >
+                        {slideCategories.map(renderCategoryCard)}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           </div>
         ) : (
-          /* Desktop: all 15 categories in 1 horizontal row with one-time auto scroll & left/right scroll */
+          /* Desktop: All 21 categories in 1 horizontal scrolling row */
           <div
             ref={desktopRailRef}
             className={`sbc-grid sbc-desktop-rail${isAnimatingDesktop ? ' sbc-rail--animating' : ''}`}
