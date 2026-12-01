@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { getAdminProducts, deactivateProduct, deleteProduct, toggleProductTrending } from '../../services/adminService';
+import { getProductDisplayMode, isProductWebsiteVisible, PRODUCT_DISPLAY_MODE } from '../../utils/productUtils';
 import { useAdminUI } from '../../context/AdminUIContext';
 import AdminProductForm from './AdminProductForm';
 import './AdminProducts.css';
@@ -115,15 +116,20 @@ export default function AdminProducts() {
   // Counts for filter pills
   const trendingCount = products.filter(p => p.isTrending === true).length;
   const saleCount = products.filter(p => p.offerEnabled === true).length;
+  const posOnlyCount = products.filter(p => p.active !== false && getProductDisplayMode(p) === PRODUCT_DISPLAY_MODE.POS_ONLY).length;
+  const posAndWebCount = products.filter(p => isProductWebsiteVisible(p)).length;
   const inactiveCount = products.filter(p => p.active === false).length;
 
   const filteredProducts = products.filter(p => {
     const matchesSearch = p.name?.toLowerCase().includes(searchTerm.toLowerCase()) || 
                           p.sku?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                          p.barcode?.toLowerCase().includes(searchTerm.toLowerCase()) ||
                           p.category?.toLowerCase().includes(searchTerm.toLowerCase()) ||
                           p.categoryId?.toLowerCase().includes(searchTerm.toLowerCase());
     if (!matchesSearch) return false;
 
+    if (filterType === 'pos_only') return p.active !== false && getProductDisplayMode(p) === PRODUCT_DISPLAY_MODE.POS_ONLY;
+    if (filterType === 'pos_website') return isProductWebsiteVisible(p);
     if (filterType === 'trending') return p.isTrending === true;
     if (filterType === 'sale') return p.offerEnabled === true;
     if (filterType === 'inactive') return p.active === false;
@@ -176,6 +182,38 @@ export default function AdminProducts() {
               }}
             >
               All ({products.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterType('pos_only')}
+              style={{
+                padding: '8px 14px',
+                borderRadius: '8px',
+                border: filterType === 'pos_only' ? '1px solid #0284c7' : '1px solid #cbd5e1',
+                background: filterType === 'pos_only' ? '#e0f2fe' : '#ffffff',
+                color: filterType === 'pos_only' ? '#0369a1' : '#334155',
+                fontSize: '12.5px',
+                fontWeight: 700,
+                cursor: 'pointer'
+              }}
+            >
+              POS Only ({posOnlyCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterType('pos_website')}
+              style={{
+                padding: '8px 14px',
+                borderRadius: '8px',
+                border: filterType === 'pos_website' ? '1px solid #16a34a' : '1px solid #cbd5e1',
+                background: filterType === 'pos_website' ? '#dcfce7' : '#ffffff',
+                color: filterType === 'pos_website' ? '#15803d' : '#334155',
+                fontSize: '12.5px',
+                fontWeight: 700,
+                cursor: 'pointer'
+              }}
+            >
+              POS + Website ({posAndWebCount})
             </button>
             <button
               type="button"
@@ -387,7 +425,18 @@ export default function AdminProducts() {
                     {p.offerEnabled ? <span className="admin-badge admin-badge--sale">Active</span> : <span className="admin-badge admin-badge--neutral">None</span>}
                   </td>
                   <td>
-                    {p.active ? <span className="admin-badge admin-badge--active">Active</span> : <span className="admin-badge admin-badge--inactive">Inactive</span>}
+                    {p.active === false ? (
+                      <span className="admin-badge admin-badge--inactive">Inactive</span>
+                    ) : isProductWebsiteVisible(p) ? (
+                      <span className="admin-badge admin-badge--active">POS + Website</span>
+                    ) : (
+                      <span
+                        className="admin-badge"
+                        style={{ background: '#e0f2fe', color: '#0369a1', border: '1px solid #bae6fd' }}
+                      >
+                        POS Only
+                      </span>
+                    )}
                   </td>
                   <td className="admin-table-actions">
                     <button

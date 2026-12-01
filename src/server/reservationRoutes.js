@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import { applyStockAction, canonicalLines, linesFingerprint, reservationIdFor } from './stockReservation.js';
+import { isProductWebsiteVisible } from '../utils/productUtils.js';
 
 const HOLD_MS = 20 * 60_000;
 const checkoutPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/;
@@ -79,7 +80,7 @@ export function registerReservationRoutes(app, { getDb, requireAuth, calculateTo
         const snapshots = await Promise.all(refs.map(productRef => tx.get(productRef)));
         const working = new Map();
         snapshots.forEach((product, index) => {
-          if (!product.exists || product.data().active === false) throw statusError(409, 'Product is unavailable.');
+          if (!product.exists || !isProductWebsiteVisible(product.data())) throw statusError(409, 'Product is unavailable.');
           working.set(refs[index].id, product.data());
         });
         const heldLines = [];

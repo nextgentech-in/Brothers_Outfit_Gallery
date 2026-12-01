@@ -155,4 +155,87 @@ export function getProductColors(product) {
     .filter(Boolean);
 }
 
+export const PRODUCT_DISPLAY_MODE = {
+  POS_ONLY: 'POS_ONLY',
+  POS_AND_WEBSITE: 'POS_AND_WEBSITE'
+};
+
+/**
+ * Determine product channel display mode while keeping legacy products backward-compatible.
+ */
+export function getProductDisplayMode(product) {
+  if (!product) return PRODUCT_DISPLAY_MODE.POS_ONLY;
+  const rawMode = String(product.displayMode || '').trim().toUpperCase();
+  if (rawMode === PRODUCT_DISPLAY_MODE.POS_ONLY) return PRODUCT_DISPLAY_MODE.POS_ONLY;
+  if (rawMode === PRODUCT_DISPLAY_MODE.POS_AND_WEBSITE) return PRODUCT_DISPLAY_MODE.POS_AND_WEBSITE;
+  if (product.websiteVisible === false || product.website_visible === false || product.posOnly === true) {
+    return PRODUCT_DISPLAY_MODE.POS_ONLY;
+  }
+  return PRODUCT_DISPLAY_MODE.POS_AND_WEBSITE;
+}
+
+/**
+ * Independent POS eligibility check. A product hidden from the public website stays active in POS.
+ */
+export function isProductPosEnabled(product) {
+  if (!product || product.isDeleted === true) return false;
+  if (product.posEnabled === false || product.pos_enabled === false) return false;
+  return product.active !== false;
+}
+
+/**
+ * Independent public website visibility check.
+ * Legacy products without explicit websiteVisible flags remain visible as before.
+ */
+export function isProductWebsiteVisible(product) {
+  if (!product || product.isDeleted === true || product.active === false) return false;
+  if (typeof product.websiteVisible === 'boolean') return product.websiteVisible;
+  if (typeof product.website_visible === 'boolean') return product.website_visible;
+  if (product.posOnly === true || String(product.displayMode || '').trim().toUpperCase() === PRODUCT_DISPLAY_MODE.POS_ONLY) {
+    return false;
+  }
+  return true;
+}
+
+export function hasProductImages(product) {
+  if (!product) return false;
+  if (typeof product.thumbnailUrl === 'string' && product.thumbnailUrl.trim()) return true;
+  if (typeof product.image === 'string' && product.image.trim()) return true;
+  if (Array.isArray(product.images)) {
+    return product.images.some(img => {
+      if (typeof img === 'string') return Boolean(img.trim());
+      return Boolean(img && typeof img.url === 'string' && img.url.trim());
+    });
+  }
+  return false;
+}
+
+/**
+ * Check required website publishing fields before a product becomes publicly visible.
+ */
+export function getMissingWebsitePublishFields(product, { requireDescription = false, hasImagesOverride = null } = {}) {
+  const missing = [];
+  if (!String(product?.name || '').trim()) missing.push('Product Name');
+  const category = String(product?.categoryId || product?.category || '').trim();
+  if (!category) missing.push('Website Category');
+
+  const mrp = Number(product?.mrp ?? product?.compareAtPrice);
+  const salePrice = Number(product?.salePrice ?? product?.price);
+  const costPrice = Number(product?.costPrice ?? product?.cost_price ?? product?.purchasePrice);
+  if (!Number.isFinite(mrp) || mrp <= 0) missing.push('MRP');
+  if (!Number.isFinite(salePrice) || salePrice <= 0) missing.push('Sale Price');
+  else if (Number.isFinite(mrp) && mrp > 0 && salePrice > mrp) missing.push('Valid Sale Price (<= MRP)');
+  if (!Number.isFinite(costPrice) || costPrice <= 0) missing.push('Purchase Rate');
+
+  const hasImgs = typeof hasImagesOverride === 'boolean' ? hasImagesOverride : hasProductImages(product);
+  if (!hasImgs) missing.push('Product Images');
+
+  if (requireDescription) {
+    const desc = String(product?.shortDescription || product?.description || '').trim();
+    if (!desc) missing.push('Product Description');
+  }
+  return missing;
+}
+
+
 

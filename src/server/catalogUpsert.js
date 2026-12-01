@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import { websiteProductIdentity } from './productNumbering.js';
+import { PRODUCT_DISPLAY_MODE, getMissingWebsitePublishFields } from '../utils/productUtils.js';
 
 const skuPart = value => String(value || '').trim().toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 
@@ -53,6 +54,48 @@ app.post(['/api/admin/products/upsert', '/admin/products/upsert'], requireAdminA
     if (productData.gstEnabled === true && (!Number.isFinite(Number(productData.gstPercent)) || Number(productData.gstPercent) <= 0 || Number(productData.gstPercent) > 100)) {
       return res.status(422).json({ error: 'GST percentage must be between 0.01 and 100.' });
     }
+    const rawDisplayMode = productData.displayMode !== undefined ? String(productData.displayMode || '').trim().toUpperCase() : null;
+    if (rawDisplayMode && rawDisplayMode !== PRODUCT_DISPLAY_MODE.POS_ONLY && rawDisplayMode !== PRODUCT_DISPLAY_MODE.POS_AND_WEBSITE) {
+      return res.status(422).json({ error: 'Invalid displayMode. Expected POS_ONLY or POS_AND_WEBSITE.' });
+    }
+    const normalizedInput = { ...productData };
+    if (rawDisplayMode === PRODUCT_DISPLAY_MODE.POS_ONLY) {
+      const mrpNum = Number(normalizedInput.mrp ?? normalizedInput.compareAtPrice);
+      const saleNum = Number(normalizedInput.salePrice ?? normalizedInput.price);
+      const effectiveSale = Number.isFinite(saleNum) && saleNum > 0 ? saleNum : mrpNum;
+      normalizedInput.displayMode = PRODUCT_DISPLAY_MODE.POS_ONLY;
+      normalizedInput.posEnabled = true;
+      normalizedInput.websiteVisible = false;
+      normalizedInput.posOnly = true;
+      normalizedInput.active = normalizedInput.active !== false;
+      if (Number.isFinite(effectiveSale) && effectiveSale > 0) {
+        normalizedInput.salePrice = effectiveSale;
+        normalizedInput.price = effectiveSale;
+        if (Array.isArray(normalizedInput.variants)) {
+          normalizedInput.variants = normalizedInput.variants.map(variant => {
+            const vPrice = Number(variant?.price ?? variant?.salePrice);
+            return Number.isFinite(vPrice) && vPrice > 0
+              ? variant
+              : { ...variant, price: effectiveSale, salePrice: effectiveSale };
+          });
+        }
+      }
+    } else if (rawDisplayMode === PRODUCT_DISPLAY_MODE.POS_AND_WEBSITE) {
+      const nextWebsiteVisible = normalizedInput.websiteVisible !== false;
+      if (nextWebsiteVisible) {
+        const missingWebsiteFields = getMissingWebsitePublishFields(normalizedInput);
+        if (missingWebsiteFields.length > 0) {
+          return res.status(422).json({
+            error: `Complete required website fields before publishing (${missingWebsiteFields.join(', ')}).`
+          });
+        }
+      }
+      normalizedInput.displayMode = PRODUCT_DISPLAY_MODE.POS_AND_WEBSITE;
+      normalizedInput.posEnabled = true;
+      normalizedInput.websiteVisible = nextWebsiteVisible;
+      normalizedInput.posOnly = false;
+      normalizedInput.active = normalizedInput.active !== false;
+    }
     const db = getDb();
     const productRef = db.collection('products').doc(productId);
     await db.runTransaction(async transaction => {
@@ -72,8 +115,8 @@ app.post(['/api/admin/products/upsert', '/admin/products/upsert'], requireAdminA
       const counter = create ? await transaction.get(sequenceRef) : null;
       const catalog = await transaction.get(db.collection('products'));
       const productData = create
-        ? websiteProductIdentity(req.body.productData, counter?.data()?.lastNumber, catalog.docs.map(doc => doc.data()))
-        : editedProductIdentity(req.body.productData, oldData, catalog.docs.filter(doc => doc.id !== productId).map(doc => doc.data()));
+        ? websiteProductIdentity(normalizedInput, counter?.data()?.lastNumber, catalog.docs.map(doc => doc.data()))
+        : editedProductIdentity(normalizedInput, oldData, catalog.docs.filter(doc => doc.id !== productId).map(doc => doc.data()));
     const variants = Array.isArray(productData.variants) ? productData.variants : [];
     const rawSkus = [productData.sku, ...variants.map(variant => variant?.sku)].map(value => String(value || '').trim()).filter(Boolean);
     if (!String(productData.sku || '').trim() || variants.some(variant => !String(variant?.sku || '').trim())) {
@@ -162,6 +205,10 @@ app.post(['/api/admin/products/upsert', '/admin/products/upsert'], requireAdminA
             throw Object.assign(new Error('Cannot set stock below reserved checkout quantity.'), { statusCode: 409 });
           return { ...variant, reserved };
         });
+        const calculatedStock = editableData.variants.reduce((sum, variant) => sum + Number(variant.stock ?? variant.quantity ?? 0), 0);
+        editableData.stock = calculatedStock;
+        editableData.quantity = calculatedStock;
+        editableData.inStock = calculatedStock > 0;
         editableData.reserved = editableData.variants.reduce((sum, variant) => sum + variant.reserved, 0);
         editableData.sizes = [...new Set(editableData.variants.filter(variant => Number(variant.stock ?? variant.quantity ?? 0) > variant.reserved)
           .map(variant => variant.size).filter(Boolean))];
@@ -170,6 +217,9 @@ app.post(['/api/admin/products/upsert', '/admin/products/upsert'], requireAdminA
         const onHand = Number(editableData.stock ?? editableData.quantity ?? oldData.stock ?? 0);
         if (!Number.isSafeInteger(reserved) || !Number.isSafeInteger(onHand) || onHand < reserved)
           throw Object.assign(new Error('Cannot set stock below reserved checkout quantity.'), { statusCode: 409 });
+        editableData.stock = onHand;
+        editableData.quantity = onHand;
+        editableData.inStock = onHand > 0;
         editableData.reserved = reserved;
       }
       if (!create) {

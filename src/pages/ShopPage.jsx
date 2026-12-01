@@ -4,7 +4,7 @@ import { useShop } from '../context/ShopContext';
 import { useCart } from '../context/CartContext';
 import { getShopProducts, subscribeToCatalog } from '../services/productService';
 import ProductCard from '../components/ProductCard';
-import { getProductSizes, getProductColors } from '../utils/productUtils';
+import { getProductSizes, getProductColors, isProductWebsiteVisible } from '../utils/productUtils';
 import { normalizeToStandardColor } from '../data/colorMaster.js';
 import SEO from '../components/common/SEO';
 import './ShopPage.css';
@@ -166,7 +166,7 @@ export default function ShopPage() {
       });
     }
     return subscribeToCatalog((catalog) => {
-      setProducts(catalog.filter(p => p.active !== false));
+      setProducts(catalog.filter(isProductWebsiteVisible));
       setHasMore(false);
       setLoading(false);
       setLoadingMore(false);
@@ -194,7 +194,7 @@ export default function ShopPage() {
 
   // Comprehensive catalog filtering for category, search, price ranges, sizes, colors, and sorting
   const filtered = useMemo(() => {
-    let result = products.filter(p => p.active !== false);
+    let result = products.filter(isProductWebsiteVisible);
 
     // Category Filter
     if (category && category !== 'All') {

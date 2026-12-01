@@ -27,6 +27,7 @@ import {
 import { registerReservationRoutes } from './src/server/reservationRoutes.js';
 import { registerDelhiveryLabelRoutes } from './src/server/delhiveryLabels.js';
 import { applyStockAction, linesFingerprint, reservationIdFor } from './src/server/stockReservation.js';
+import { isProductWebsiteVisible } from './src/utils/productUtils.js';
 
 // Basic .env parsing for local dev without requiring dotenv package
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -1103,7 +1104,7 @@ async function calculateServerOrderTotal(items, couponCode, paymentMethod = 'cod
       );
     }
 
-    if (!product || product.active === false) {
+    if (!product || !isProductWebsiteVisible(product)) {
       throw new Error(`One or more products are unavailable. Please refresh your cart.`);
     }
 
@@ -1223,7 +1224,7 @@ app.get(['/api/imagekit/auth', '/imagekit/auth'], requireAdminAuth, (req, res) =
 async function loadImageReferences(db) {
   const [products, settings] = await Promise.all([db.collection('products').get(), db.collection('settings').get()]);
   return [
-    ...products.docs.filter(doc => doc.data().active !== false && doc.data().isDeleted !== true).map(doc => JSON.stringify(doc.data())),
+    ...products.docs.filter(doc => doc.data().isDeleted !== true && (doc.data().active !== false || doc.data().posEnabled === true)).map(doc => JSON.stringify(doc.data())),
     ...settings.docs.map(doc => JSON.stringify(doc.data()))
   ];
 }

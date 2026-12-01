@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import { useAuth } from './AuthContext';
+import { isProductWebsiteVisible } from '../utils/productUtils';
 import { getColorPrimaryImageUrl } from '../utils/colorImages';
 import { sameColor } from '../data/colorMaster.js';
 
@@ -73,7 +74,7 @@ export const CartProvider = ({ children }) => {
 
         if (!product) {
           isSoldOut = true;
-        } else if (product.active === false || product.isDeleted === true) {
+        } else if (!isProductWebsiteVisible(product)) {
           isSoldOut = true;
         } else if (Array.isArray(product.variants) && product.variants.length > 0 && item.size) {
           const cleanSize = String(item.size).trim().toLowerCase();

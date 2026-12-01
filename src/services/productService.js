@@ -1,6 +1,6 @@
 import { collection, query, where, orderBy, limit, getDocs, doc, getDoc, onSnapshot } from 'firebase/firestore';
 import { db } from '../firebase/firebaseConfig';
-import { getAvailableStock } from '../utils/productUtils.js';
+import { getAvailableStock, isProductWebsiteVisible } from '../utils/productUtils.js';
 
 const PRODUCTS = 'products';
 const CATEGORIES = 'categories';
@@ -171,7 +171,7 @@ export const searchProducts = async (searchQuery, maxResults = 8) => {
   const rawList = await fetchAllActiveProducts();
   const q = searchQuery.toLowerCase().trim();
   const matched = rawList.filter(p => {
-    if (p.active === false || !isProductInStock(p)) return false;
+    if (!isProductWebsiteVisible(p) || !isProductInStock(p)) return false;
     const name = (p.name || '').toLowerCase();
     const category = (p.category || '').toLowerCase();
     const subCategory = (p.subCategory || '').toLowerCase();
@@ -182,7 +182,7 @@ export const searchProducts = async (searchQuery, maxResults = 8) => {
 };
 
 export const selectShopProducts = (rawList, category = 'All', sortBy = 'newest') => {
-  let products = rawList.filter(p => p.active !== false);
+  let products = rawList.filter(isProductWebsiteVisible);
 
   // 1. Filter Category
   if (category && category !== 'All') {
@@ -226,7 +226,7 @@ export const getShopProducts = async (category = 'All', sortBy = 'newest', _last
   selectShopProducts(await fetchAllActiveProducts(forceRefresh), category, sortBy);
 
 export const selectNewArrivals = (rawList, qty = 4) => {
-  const products = rawList.filter(p => p.active !== false && isProductInStock(p));
+  const products = rawList.filter(p => isProductWebsiteVisible(p) && isProductInStock(p));
 
   const tenDaysAgo = new Date();
   tenDaysAgo.setDate(tenDaysAgo.getDate() - 15);
@@ -252,7 +252,7 @@ export const selectSaleProducts = (rawList, qty = 4) => {
 
   // Filter locally
   const saleList = rawList.filter(p => {
-    if (!p.active || !p.offerEnabled || !isProductInStock(p)) return false;
+    if (!isProductWebsiteVisible(p) || !p.offerEnabled || !isProductInStock(p)) return false;
 
     const end = p.offerEndAt ? (p.offerEndAt.toDate ? p.offerEndAt.toDate() : new Date(p.offerEndAt)) : null;
     const start = p.offerStartAt ? (p.offerStartAt.toDate ? p.offerStartAt.toDate() : new Date(p.offerStartAt)) : null;
@@ -271,7 +271,7 @@ export const getSaleProducts = async (qty = 4) =>
 
 export const getTrendingProducts = async (qty = 12) => {
   const rawList = await fetchAllActiveProducts();
-  const trending = rawList.filter(p => p.active !== false && isProductInStock(p) && (p.isTrending === true || p.trending === true));
+  const trending = rawList.filter(p => isProductWebsiteVisible(p) && isProductInStock(p) && (p.isTrending === true || p.trending === true));
   return trending.slice(0, qty);
 };
 
@@ -283,7 +283,7 @@ export const getProductBySlug = async (slug, forceRefresh = false) => {
     const cached = getCachedProducts();
     if (cached) {
       const found = cached.find(p => p.slug === slug || p.id === slug);
-      if (found) return found;
+      if (found) return isProductWebsiteVisible(found) ? found : null;
     }
   }
 
@@ -294,7 +294,7 @@ export const getProductBySlug = async (slug, forceRefresh = false) => {
     if (!snapshot.empty) {
       const productData = { id: snapshot.docs[0].id, ...snapshot.docs[0].data() };
       updateSingleProductInCache(productData);
-      return productData;
+      return isProductWebsiteVisible(productData) ? productData : null;
     }
 
     // Fallback: lookup by direct Firestore document ID
@@ -302,7 +302,7 @@ export const getProductBySlug = async (slug, forceRefresh = false) => {
     if (docSnap.exists()) {
       const productData = { id: docSnap.id, ...docSnap.data() };
       updateSingleProductInCache(productData);
-      return productData;
+      return isProductWebsiteVisible(productData) ? productData : null;
     }
 
     return null;
@@ -347,7 +347,7 @@ export const getRelatedProducts = async (categoryOrId, excludeProductId, qty = 4
     const rawList = await fetchAllActiveProducts();
     const excludeStr = excludeProductId ? String(excludeProductId).trim().toLowerCase() : null;
     let all = rawList.filter(p => {
-      if (p.active === false || !isProductInStock(p)) return false;
+      if (!isProductWebsiteVisible(p) || !isProductInStock(p)) return false;
       if (!excludeStr) return true;
       const pid = String(p.id || '').trim().toLowerCase();
       const pslug = String(p.slug || '').trim().toLowerCase();

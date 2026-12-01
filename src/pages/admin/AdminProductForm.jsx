@@ -8,8 +8,14 @@ import {
   generateProductId,
   sanitizeSizeGuideForFirestore,
   normalizeSizeGuideFromFirestore,
-  getAdminProducts
+  getAdminProducts,
+  getStoreSettings
 } from '../../services/adminService';
+import {
+  PRODUCT_DISPLAY_MODE,
+  getProductDisplayMode,
+  getMissingWebsitePublishFields
+} from '../../utils/productUtils';
 import { useAdminUI } from '../../context/AdminUIContext';
 import { invalidateProductCache } from '../../services/productService';
 import './AdminProductForm.css';
@@ -386,6 +392,11 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
     name: '',
     slug: '',
     sku: '',
+    displayMode: PRODUCT_DISPLAY_MODE.POS_ONLY,
+    posEnabled: true,
+    websiteVisible: false,
+    posColorName: '',
+    mrpIncludesTax: true,
     categoryId: 'SHIRTS',
     shortDescription: '',
     description: '',
@@ -393,7 +404,7 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
     salePrice: '',
     costPrice: '',
     gstEnabled: false,
-    gstPercent: '5',
+    gstPercent: '',
     colors: [],
     variants: [],
     offerEnabled: false,
@@ -417,6 +428,11 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
       ]
     },
   });
+
+  // Visibility & Publishing States
+  const [savedDisplayMode, setSavedDisplayMode] = useState(PRODUCT_DISPLAY_MODE.POS_ONLY);
+  const [publishMissingFields, setPublishMissingFields] = useState([]);
+  const [configuredGstPercent, setConfiguredGstPercent] = useState('');
 
   // Ephemeral States
   const [imageColorSuggestion, setImageColorSuggestion] = useState(null);
@@ -460,7 +476,7 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
   const [customSubCategoryInput, setCustomSubCategoryInput] = useState('');
   const [availableCategories, setAvailableCategories] = useState(BASE_CATEGORIES);
 
-  // Load existing catalog categories so custom ones show in selector
+  // Load existing catalog categories and store tax configuration
   useEffect(() => {
     getAdminProducts().then(prods => {
       if (Array.isArray(prods)) {
@@ -474,6 +490,15 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
         if (extraCats.size > 0) {
           setAvailableCategories([...BASE_CATEGORIES, ...Array.from(extraCats)]);
         }
+      }
+    }).catch(() => {});
+
+    getStoreSettings().then(storeSettings => {
+      const configuredTax = storeSettings?.gstPercent ?? storeSettings?.taxRate ?? storeSettings?.defaultGstPercent ?? '';
+      if (configuredTax !== '' && Number(configuredTax) > 0) {
+        const rateStr = String(configuredTax);
+        setConfiguredGstPercent(rateStr);
+        setFormData(prev => (prev.gstPercent ? prev : { ...prev, gstPercent: rateStr }));
       }
     }).catch(() => {});
   }, []);
@@ -547,18 +572,32 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
             setCustomSubCategoryInput('');
           }
 
+          const loadedDisplayMode = getProductDisplayMode(data);
+          const loadedPosColor = data.posColorName
+            || loadedColors[0]?.name
+            || loadedVariants.find(v => v.color && String(v.color).toLowerCase() !== 'standard')?.color
+            || '';
+          setSavedDisplayMode(loadedDisplayMode);
+          setPublishMissingFields([]);
+
           setFormData({
             ...data,
+            displayMode: loadedDisplayMode,
+            posEnabled: data.posEnabled !== false,
+            websiteVisible: loadedDisplayMode === PRODUCT_DISPLAY_MODE.POS_AND_WEBSITE,
+            posColorName: loadedPosColor,
+            mrpIncludesTax: data.mrpIncludesTax !== undefined ? Boolean(data.mrpIncludesTax) : true,
             categoryId: prodCat,
             subCategory: currentSub,
-            subCategory: data.subCategory || '',
             productNumber: data.productNumber, barcode: data.barcode || '',
             gsl: data.gsl || '',
             mrp: data.mrp || data.compareAtPrice || '',
             salePrice: data.salePrice || data.price || '',
             costPrice: loadedCost,
             gstEnabled: data.gstEnabled === true,
-            gstPercent: data.gstPercent ?? '5',
+            gstPercent: data.gstPercent !== undefined && data.gstPercent !== null && Number(data.gstPercent) > 0
+              ? String(data.gstPercent)
+              : '',
             variants: loadedVariants,
             colors: loadedColors,
             isTrending: data.isTrending !== undefined ? !!data.isTrending : false,
@@ -733,8 +772,68 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
     triggerColorDetectionForFile(target);
   };
 
+  const handleDisplayModeChange = (nextMode) => {
+    const normalizedMode = nextMode === PRODUCT_DISPLAY_MODE.POS_AND_WEBSITE
+      ? PRODUCT_DISPLAY_MODE.POS_AND_WEBSITE
+      : PRODUCT_DISPLAY_MODE.POS_ONLY;
+    setError(null);
+    setPublishMissingFields([]);
+    setFormData(prev => {
+      const next = {
+        ...prev,
+        displayMode: normalizedMode,
+        posEnabled: true,
+        websiteVisible: normalizedMode === PRODUCT_DISPLAY_MODE.POS_AND_WEBSITE,
+        posOnly: normalizedMode === PRODUCT_DISPLAY_MODE.POS_ONLY,
+        active: true
+      };
+      // Carry POS color name into website color swatches if none selected yet
+      if (normalizedMode === PRODUCT_DISPLAY_MODE.POS_AND_WEBSITE && (!prev.colors || prev.colors.length === 0) && String(prev.posColorName || '').trim()) {
+        const cleanName = toColorName(prev.posColorName);
+        const std = normalizeToStandardColor({ name: cleanName });
+        next.colors = [std ? { ...std, name: cleanName } : { name: cleanName, hex: '#334155' }];
+      }
+      return next;
+    });
+  };
+
+  // Simple text color update in POS-only mode: preserves existing SKUs, barcodes & product numbers
+  const handlePosColorNameChange = (rawColor) => {
+    setFormData(prev => {
+      const prevColorNormalized = toColorName(prev.posColorName || prev.colors?.[0]?.name || '') || 'Standard';
+      const nextColorNormalized = toColorName(rawColor) || 'Standard';
+      const nextColors = rawColor.trim()
+        ? [{ ...(normalizeToStandardColor({ name: nextColorNormalized }) || {}), name: nextColorNormalized }]
+        : [];
+
+      const uniqueVariantColors = new Set((prev.variants || []).map(v => toColorName(v.color) || 'Standard'));
+      const shouldRenameVariants = !isEdit || uniqueVariantColors.size <= 1;
+
+      const updatedVariants = (prev.variants || []).map(v => {
+        const vColor = toColorName(v.color) || 'Standard';
+        if (!shouldRenameVariants && vColor !== prevColorNormalized) return v;
+        return {
+          ...v,
+          color: nextColorNormalized,
+          // Never modify an existing persisted SKU on edit; only keep draft SKU consistent before first save
+          sku: isEdit ? v.sku : buildVariantSku(prev.sku, nextColorNormalized, v.size, productId)
+        };
+      });
+
+      return {
+        ...prev,
+        posColorName: rawColor,
+        colors: nextColors.length > 0 ? nextColors : (isEdit && prev.colors?.length > 1 ? prev.colors : []),
+        variants: updatedVariants
+      };
+    });
+  };
+
   // Helper to determine active target colors (or 'Standard' if product has no color variations)
   const getTargetColors = () => {
+    if (formData.displayMode === PRODUCT_DISPLAY_MODE.POS_ONLY) {
+      return [toColorName(formData.posColorName) || 'Standard'];
+    }
     if (!formData.colors || formData.colors.length === 0) return ['Standard'];
     if (applyToAllColors) return formData.colors.map(c => c.name);
     return [selectedVariantColor || formData.colors[0]?.name || 'Standard'];
@@ -747,9 +846,10 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
     const colorsToTarget = getTargetColors();
 
     setFormData(prev => {
+      const fallbackSelling = prev.salePrice || (prev.displayMode === PRODUCT_DISPLAY_MODE.POS_ONLY ? prev.mrp : '');
       const defaultPrice = (price !== null && price !== '' && !isNaN(Number(price)))
         ? parseFloat(price)
-        : (prev.salePrice ? parseFloat(prev.salePrice) : '');
+        : (fallbackSelling ? parseFloat(fallbackSelling) : '');
 
       const updatedVariants = [...prev.variants];
       colorsToTarget.forEach(colName => {
@@ -769,8 +869,8 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
             size: cleanSize,
             sku: buildVariantSku(prev.sku, colName, cleanSize, productId),
             stock: parseInt(stock, 10) || 0,
-            price: defaultPrice !== '' ? defaultPrice : (parseFloat(prev.salePrice) || ''),
-            salePrice: defaultPrice !== '' ? defaultPrice : (parseFloat(prev.salePrice) || '')
+            price: defaultPrice !== '' ? defaultPrice : (parseFloat(fallbackSelling) || ''),
+            salePrice: defaultPrice !== '' ? defaultPrice : (parseFloat(fallbackSelling) || '')
           });
         }
       });
@@ -785,9 +885,10 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
   const handleBatchAddSizes = (sizesList, batchStock = 10, batchPrice = null) => {
     const colorsToTarget = getTargetColors();
     setFormData(prev => {
+      const fallbackSelling = prev.salePrice || (prev.displayMode === PRODUCT_DISPLAY_MODE.POS_ONLY ? prev.mrp : '');
       const defaultPrice = (batchPrice !== null && batchPrice !== '' && !isNaN(Number(batchPrice)))
         ? parseFloat(batchPrice)
-        : (prev.salePrice ? parseFloat(prev.salePrice) : '');
+        : (fallbackSelling ? parseFloat(fallbackSelling) : '');
 
       const updatedVariants = [...prev.variants];
       colorsToTarget.forEach(colName => {
@@ -806,8 +907,8 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
               size: sz,
               sku: buildVariantSku(prev.sku, colName, sz, productId),
               stock: parseInt(batchStock, 10) || 0,
-              price: defaultPrice !== '' ? defaultPrice : (parseFloat(prev.salePrice) || ''),
-              salePrice: defaultPrice !== '' ? defaultPrice : (parseFloat(prev.salePrice) || '')
+              price: defaultPrice !== '' ? defaultPrice : (parseFloat(fallbackSelling) || ''),
+              salePrice: defaultPrice !== '' ? defaultPrice : (parseFloat(fallbackSelling) || '')
             });
           }
         });
@@ -1264,16 +1365,27 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
   // SAVE AND PUBLISH LOGIC
   // -------------------------------------------------------------
 
-  const handleSave = async (saveAndNew = false) => {
+  const handleSave = async (saveAndNew = false, overrideOptions = null) => {
+    if (submitting) return;
+    setPublishMissingFields([]);
+
+    const targetDisplayMode = overrideOptions?.displayMode || formData.displayMode || PRODUCT_DISPLAY_MODE.POS_ONLY;
+    const isPosOnly = targetDisplayMode === PRODUCT_DISPLAY_MODE.POS_ONLY;
+
     // Validations
-    if (!formData.name) return setError("Name is required.");
+    if (!String(formData.name || '').trim()) return setError("Product Name is required.");
     const productSku = isEdit ? String(formData.sku || '').trim() : 'AUTO';
     if (!productSku) return setError("Product SKU is required. Enter a unique SKU such as SHT-BLK-001.");
     const mrp = parseFloat(formData.mrp);
-    const sale = parseFloat(formData.salePrice);
-    if (!mrp || mrp <= 0) return setError("MRP must be > 0.");
+    if (!mrp || mrp <= 0) return setError("MRP must be greater than ₹0.");
+
+    const parsedSaleInput = parseFloat(formData.salePrice);
+    const sale = isPosOnly
+      ? ((Number.isFinite(parsedSaleInput) && parsedSaleInput > 0) ? Math.min(parsedSaleInput, mrp) : mrp)
+      : parsedSaleInput;
     if (!sale || sale <= 0) return setError("Sale Price must be > 0.");
     if (sale > mrp) return setError("Sale price cannot be greater than MRP.");
+
     const costVal = formData.costPrice !== '' && formData.costPrice !== undefined && formData.costPrice !== null && !isNaN(Number(formData.costPrice))
       ? parseFloat(formData.costPrice)
       : null;
@@ -1285,17 +1397,52 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
     if (formData.gstEnabled && (!Number.isFinite(gstPercent) || gstPercent <= 0 || gstPercent > 100))
       return setError('Enter a GST percentage from 0.01 to 100.');
 
-    if (existingImages.length === 0 && pendingImages.length === 0) {
-      return setError("Please upload at least one valid product image.");
+    const rawCategory = (isCustomCategory ? customCategoryInput.trim() : formData.categoryId) || (isPosOnly ? 'SHIRTS' : '');
+    const finalCategory = rawCategory.trim().toUpperCase();
+    if (!finalCategory) {
+      return setError("Category is required.");
     }
 
-    for (let v of formData.variants) {
+    if (!isPosOnly) {
+      const missingForPublish = getMissingWebsitePublishFields(
+        { ...formData, categoryId: finalCategory, category: finalCategory, mrp, salePrice: sale, costPrice: costVal },
+        {
+          requireDescription: isEdit && savedDisplayMode === PRODUCT_DISPLAY_MODE.POS_ONLY,
+          hasImagesOverride: existingImages.length > 0 || pendingImages.length > 0
+        }
+      );
+      if (missingForPublish.length > 0) {
+        setPublishMissingFields(missingForPublish);
+        return setError(`Please complete required website fields: ${missingForPublish.join(', ')}.`);
+      }
+    }
+
+    let workingVariants = [...(formData.variants || [])];
+    if (isPosOnly && workingVariants.length === 0 && customSizeName.trim()) {
+      const posColor = toColorName(formData.posColorName) || 'Standard';
+      const typedSize = customSizeName.trim();
+      workingVariants = [{
+        id: `${posColor}-${typedSize}-${Date.now()}`,
+        color: posColor,
+        size: typedSize,
+        sku: buildVariantSku(productSku, posColor, typedSize, productId),
+        stock: parseInt(customSizeStock, 10) || 0,
+        price: sale,
+        salePrice: sale,
+        isDefaultPrice: true
+      }];
+    }
+    if (isPosOnly && workingVariants.length === 0) {
+      return setError("Please select at least one Size for this product.");
+    }
+
+    for (let v of workingVariants) {
       if (v.stock < 0) return setError("Variant stock cannot be negative.");
     }
 
     const skuCandidates = [
       productSku,
-      ...formData.variants.map(variant => isEdit
+      ...workingVariants.map(variant => isEdit
         ? String(variant.sku || '').trim()
         : buildVariantSku(productSku, variant.color, variant.size, productId))
     ];
@@ -1374,7 +1521,7 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
         throw new Error(`${failedUploads.length} photo(s) did not upload, so nothing was saved. ${details}. Press Save to try again; photos already added stay in the list.`);
       }
       const newlyUploaded = uploadedSlots.filter(Boolean);
-      setUploadStatus('Publishing product to store catalog...');
+      setUploadStatus(isPosOnly ? 'Saving POS product to shared catalog...' : 'Publishing product to store catalog...');
 
       // 3. Combine images and fix sort ordering with primary image guaranteed first (index 0)
       let combinedImages = [...existingImages, ...newlyUploaded];
@@ -1405,14 +1552,14 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
       const thumbnailUrl = primaryImg ? primaryImg.url : '';
 
       // Find default variant price selected by admin
-      const defaultVariant = formData.variants.find(v => v.isDefaultPrice);
-      const chosenDefaultSale = (defaultVariant && defaultVariant.price !== undefined && defaultVariant.price !== '' && !isNaN(Number(defaultVariant.price)))
+      const defaultVariant = workingVariants.find(v => v.isDefaultPrice);
+      const chosenDefaultSale = (defaultVariant && defaultVariant.price !== undefined && defaultVariant.price !== '' && !isNaN(Number(defaultVariant.price)) && Number(defaultVariant.price) > 0)
         ? parseFloat(defaultVariant.price)
         : sale;
 
       const finalCostPrice = costVal !== null ? costVal : 0;
-      const normalizedVariants = formData.variants.map((v, idx) => {
-        const vPrice = (v.price !== undefined && v.price !== '' && !isNaN(Number(v.price)))
+      const normalizedVariants = workingVariants.map((v, idx) => {
+        const vPrice = (v.price !== undefined && v.price !== '' && !isNaN(Number(v.price)) && Number(v.price) > 0)
           ? parseFloat(v.price)
           : sale;
         // Empty or ₹0 variant rate = inherit the product Purchase Rate.
@@ -1459,15 +1606,29 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
         items: cleanOffersItems
       };
 
-      const rawCategory = (isCustomCategory ? customCategoryInput.trim() : formData.categoryId) || 'SHIRTS';
-      const finalCategory = rawCategory.toUpperCase();
       const rawSubCategory = (isCustomSubCategory ? customSubCategoryInput.trim() : (formData.subCategory || '')).trim();
       const finalSubCategory = rawSubCategory ? rawSubCategory.toUpperCase() : '';
       const finalCategoryKey = finalCategory.toLowerCase().replace(/[^a-z0-9]+/g, '-');
       const finalSubCategoryKey = finalSubCategory ? finalSubCategory.toLowerCase().replace(/[^a-z0-9]+/g, '-') : '';
+      const cleanSlug = String(formData.slug || '').trim() || String(formData.name || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)+/g, '');
+      const normalizedPosColor = toColorName(formData.posColorName);
+      const finalColors = (formData.colors && formData.colors.length > 0)
+        ? formData.colors
+        : (normalizedPosColor ? [{ name: normalizedPosColor }] : []);
 
+      const nextActive = overrideOptions?.forceActive !== undefined ? Boolean(overrideOptions.forceActive) : formData.active !== false;
       const payload = {
         ...formData,
+        slug: cleanSlug,
+        colors: finalColors,
+        posColorName: formData.posColorName || normalizedPosColor || '',
+        displayMode: targetDisplayMode,
+        posEnabled: true,
+        websiteVisible: !isPosOnly && nextActive,
+        posOnly: isPosOnly,
+        active: nextActive,
+        mrpIncludesTax: Boolean(formData.mrpIncludesTax),
+        taxInclusive: Boolean(formData.mrpIncludesTax),
         categoryId: finalCategory,
         category: finalCategory,
         categoryKey: finalCategoryKey,
@@ -1509,10 +1670,34 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
       // Clean up removed files in the background; the save itself is already done.
       Promise.allSettled(imagesToDelete.map(fileId => deleteProductImage(fileId)));
       invalidateProductCache();
+      setSavedDisplayMode(targetDisplayMode);
+      setFormData(prev => ({
+        ...prev,
+        displayMode: targetDisplayMode,
+        posEnabled: true,
+        websiteVisible: !isPosOnly && nextActive,
+        posOnly: isPosOnly,
+        salePrice: finalFrontPrice,
+        price: finalFrontPrice,
+        variants: normalizedVariants
+      }));
+
+      if (overrideOptions?.stayInForm) {
+        setSubmitting(false);
+        showToast(
+          overrideOptions.toastMessage || (isPosOnly
+            ? 'Hidden from public website. Product remains active in POS and inventory.'
+            : 'Product published on website while keeping existing SKUs and stock!'),
+          'success'
+        );
+        return;
+      }
 
       if (saveAndNew) {
-        showToast(`Product "${result?.name || formData.name}" created! Ready to add next product.`, 'success');
+        showToast(`Product "${result?.name || formData.name}" saved! Ready to add next product.`, 'success');
         setProductId(generateProductId());
+        setSavedDisplayMode(PRODUCT_DISPLAY_MODE.POS_ONLY);
+        setPublishMissingFields([]);
         setIsCustomCategory(false);
         setCustomCategoryInput('');
         setIsCustomSubCategory(false);
@@ -1521,6 +1706,11 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
           name: '',
           slug: '',
           sku: '',
+          displayMode: PRODUCT_DISPLAY_MODE.POS_ONLY,
+          posEnabled: true,
+          websiteVisible: false,
+          posColorName: '',
+          mrpIncludesTax: true,
           categoryId: formData.categoryId || 'SHIRTS',
           shortDescription: '',
           description: '',
@@ -1528,7 +1718,7 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
           salePrice: '',
           costPrice: '',
           gstEnabled: false,
-          gstPercent: '5',
+          gstPercent: configuredGstPercent || '',
           colors: [],
           variants: [],
           offerEnabled: false,
@@ -1557,7 +1747,12 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
       if (result && result.name && result.name !== formData.name) {
         showToast(`Duplicate name detected. Automatically saved as "${result.name}"`, 'info');
       } else {
-        showToast(`Product ${isEdit ? 'updated' : 'created'} successfully!`, 'success');
+        showToast(
+          isEdit
+            ? 'Product updated successfully!'
+            : (isPosOnly ? 'POS-only product saved! Available in POS & hidden from public website.' : 'Product created & published!'),
+          'success'
+        );
       }
       if (isModal && onSaved) {
         onSaved();
@@ -1577,10 +1772,50 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
     }
   };
 
+  const handlePublishOnWebsite = async () => {
+    const rawCategory = (isCustomCategory ? customCategoryInput.trim() : formData.categoryId) || '';
+    const candidateSale = formData.salePrice || formData.mrp;
+    const missing = getMissingWebsitePublishFields(
+      { ...formData, categoryId: rawCategory, category: rawCategory, salePrice: candidateSale },
+      {
+        requireDescription: savedDisplayMode === PRODUCT_DISPLAY_MODE.POS_ONLY,
+        hasImagesOverride: existingImages.length > 0 || pendingImages.length > 0
+      }
+    );
+
+    if (missing.length > 0) {
+      handleDisplayModeChange(PRODUCT_DISPLAY_MODE.POS_AND_WEBSITE);
+      setPublishMissingFields(missing);
+      if (!formData.salePrice && formData.mrp) {
+        setFormData(prev => ({ ...prev, salePrice: prev.mrp, price: prev.mrp }));
+      }
+      setError(`Complete the required website information before publishing: ${missing.join(', ')}.`);
+      showToast(`Complete ${missing.join(', ')} to publish on website.`, 'info', 6000);
+      return;
+    }
+
+    await handleSave(false, {
+      displayMode: PRODUCT_DISPLAY_MODE.POS_AND_WEBSITE,
+      forceActive: true,
+      stayInForm: true,
+      toastMessage: 'Product is now published on the public website! SKUs, Product Number, prices & stock preserved.'
+    });
+  };
+
+  const handleHideFromWebsite = async () => {
+    await handleSave(false, {
+      displayMode: PRODUCT_DISPLAY_MODE.POS_ONLY,
+      forceActive: true,
+      stayInForm: true,
+      toastMessage: 'Product hidden from public website. It remains active in POS billing and inventory.'
+    });
+  };
+
   if (loading) return <div style={{ padding: '40px' }}>Loading form...</div>;
 
   const activeMrp = parseFloat(formData.mrp) || 0;
   const activeSale = parseFloat(formData.salePrice) || 0;
+  const isPosOnlyView = formData.displayMode === PRODUCT_DISPLAY_MODE.POS_ONLY;
   const activeCost = (formData.costPrice !== '' && formData.costPrice !== undefined && !isNaN(Number(formData.costPrice)))
     ? parseFloat(formData.costPrice)
     : null;
@@ -1588,6 +1823,11 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
   const grossProfit = (activeSale && activeCost !== null) ? Math.round((activeSale - activeCost) * 100) / 100 : null;
   const marginPercentage = (grossProfit !== null && activeSale > 0) ? Math.round((grossProfit / activeSale) * 100) : null;
   const calculatedTotalStock = formData.variants.reduce((acc, v) => acc + (v.stock || 0), 0);
+  const primarySaveLabel = submitting
+    ? (isPosOnlyView ? 'Saving...' : 'Publishing...')
+    : (isEdit
+        ? (savedDisplayMode === PRODUCT_DISPLAY_MODE.POS_ONLY && !isPosOnlyView ? '🚀 Publish on Website' : '✓ Save Changes')
+        : (isPosOnlyView ? '💾 Save POS Product' : '🚀 Publish Product'));
 
   return (
     <div className={`admin-product-form-container ${isModal ? 'admin-product-form-container--modal' : ''}`}>
@@ -1651,17 +1891,14 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
 
         {/* Top Quick Actions Bar (Immediate Access on Mobile & Desktop) */}
         <div className="admin-header-actions-bar">
-          <label className="admin-top-active-toggle" title="Store visibility status">
-            <input
-              type="checkbox"
-              name="active"
-              checked={formData.active}
-              onChange={handleChange}
-            />
-            <span className={`admin-status-pill ${formData.active ? 'is-active' : 'is-hidden'}`}>
-              {formData.active ? '🟢 Visible in Store' : '⚪ Hidden Draft'}
-            </span>
-          </label>
+          <span
+            className={`admin-status-pill ${formData.active === false ? 'is-hidden' : (isPosOnlyView ? 'is-pos-only' : 'is-active')}`}
+            title="Current channel visibility"
+          >
+            {formData.active === false
+              ? '⚪ Inactive (Hidden Everywhere)'
+              : (isPosOnlyView ? '🧾 POS ONLY (Hidden on Website)' : '🌐 POS + WEBSITE')}
+          </span>
 
           <button
             type="button"
@@ -1696,16 +1933,293 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
             disabled={submitting}
             className="admin-btn-primary admin-top-publish-btn"
           >
-            {submitting ? 'Publishing...' : (isEdit ? '✓ Save Changes' : '🚀 Publish Product')}
+            {primarySaveLabel}
           </button>
         </div>
       </div>
 
       {error && <div className="admin-alert-error">{error}</div>}
 
+      {publishMissingFields.length > 0 && (
+        <div className="admin-publish-checklist-banner" role="alert">
+          <strong>Complete website details to publish this product:</strong>
+          <span>Missing: {publishMissingFields.join(', ')}. Fill them below and click <strong>🚀 Publish on Website</strong>.</span>
+        </div>
+      )}
+
       <div className="admin-form-grid">
         <div className="admin-form-main">
-          {/* Basic Info */}
+          {/* PRODUCT DISPLAY SETTINGS / WEBSITE VISIBILITY */}
+          <section className="admin-form-section admin-visibility-section">
+            <div className="admin-visibility-header">
+              <div>
+                <h3 style={{ margin: 0, border: 'none', paddingBottom: 4 }}>
+                  {isEdit ? 'WEBSITE VISIBILITY' : 'PRODUCT DISPLAY SETTINGS'}
+                </h3>
+                <p className="admin-helper-text" style={{ margin: 0 }}>
+                  {isEdit
+                    ? 'Control whether this existing product appears in POS only or in both POS and your public website. SKUs, Product Number, prices & stock are always preserved.'
+                    : 'Choose where this new product should be available. Default is POS ONLY.'}
+                </p>
+              </div>
+              {isEdit && (
+                <div className="admin-visibility-quick-actions">
+                  {(savedDisplayMode === PRODUCT_DISPLAY_MODE.POS_ONLY || isPosOnlyView) ? (
+                    <button
+                      type="button"
+                      className="admin-btn-publish-web"
+                      onClick={handlePublishOnWebsite}
+                      disabled={submitting}
+                    >
+                      🌐 Publish on Website
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="admin-btn-hide-web"
+                      onClick={handleHideFromWebsite}
+                      disabled={submitting}
+                    >
+                      🧾 Hide from Website
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="admin-visibility-options">
+              <label className={`admin-visibility-card ${isPosOnlyView ? 'is-selected' : ''}`}>
+                <input
+                  type="radio"
+                  name="productDisplayMode"
+                  value={PRODUCT_DISPLAY_MODE.POS_ONLY}
+                  checked={isPosOnlyView}
+                  onChange={() => handleDisplayModeChange(PRODUCT_DISPLAY_MODE.POS_ONLY)}
+                />
+                <div className="admin-visibility-card-body">
+                  <div className="admin-visibility-card-title">
+                    <span>POS ONLY</span>
+                    {!isEdit && <span className="admin-visibility-default-badge">Default</span>}
+                  </div>
+                  <p className="admin-visibility-card-desc">
+                    Product will be available in POS billing and inventory but will NOT appear on my public shopping website.
+                  </p>
+                </div>
+              </label>
+
+              <label className={`admin-visibility-card ${!isPosOnlyView ? 'is-selected' : ''}`}>
+                <input
+                  type="radio"
+                  name="productDisplayMode"
+                  value={PRODUCT_DISPLAY_MODE.POS_AND_WEBSITE}
+                  checked={!isPosOnlyView}
+                  onChange={() => handleDisplayModeChange(PRODUCT_DISPLAY_MODE.POS_AND_WEBSITE)}
+                />
+                <div className="admin-visibility-card-body">
+                  <div className="admin-visibility-card-title">
+                    <span>POS + WEBSITE</span>
+                  </div>
+                  <p className="admin-visibility-card-desc">
+                    Product will be available in both POS and the public shopping website.
+                  </p>
+                </div>
+              </label>
+            </div>
+          </section>
+
+          {/* POS ONLY Quick Entry Section */}
+          {isPosOnlyView && (
+            <section className="admin-form-section admin-pos-quick-section">
+              <h3>Quick POS Product Entry</h3>
+              <p className="admin-helper-text" style={{ marginTop: '-10px', marginBottom: '18px' }}>
+                Fast POS-only entry. Website images, online descriptions, SEO and color hex pickers are not required.
+              </p>
+
+              <div className="admin-form-row">
+                <div className="admin-form-group">
+                  <label>1. Product Name *</label>
+                  <input
+                    type="text"
+                    name="name"
+                    value={formData.name}
+                    onChange={handleChange}
+                    placeholder="e.g. Premium Shirt"
+                    required
+                  />
+                </div>
+
+                <div className="admin-form-group">
+                  <div className="admin-field-header">
+                    <label style={{ margin: 0 }}>Category (for Size Options)</label>
+                    {!isCustomCategory ? (
+                      <button
+                        type="button"
+                        className="admin-toggle-custom-btn"
+                        onClick={() => {
+                          setIsCustomCategory(true);
+                          setCustomCategoryInput('');
+                          setIsCustomSubCategory(false);
+                        }}
+                      >
+                        + Custom Category
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="admin-toggle-custom-btn"
+                        onClick={() => {
+                          setIsCustomCategory(false);
+                          setCustomCategoryInput('');
+                          setFormData(prev => ({ ...prev, categoryId: 'SHIRTS', category: 'SHIRTS' }));
+                        }}
+                      >
+                        ✕ Choose From List
+                      </button>
+                    )}
+                  </div>
+                  {!isCustomCategory ? (
+                    <select
+                      name="categoryId"
+                      value={(formData.categoryId || 'SHIRTS').toUpperCase()}
+                      onChange={(e) => {
+                        if (e.target.value === '__custom__') {
+                          setIsCustomCategory(true);
+                          setCustomCategoryInput('');
+                        } else {
+                          const val = e.target.value.toUpperCase();
+                          setFormData(prev => ({ ...prev, categoryId: val, category: val, subCategory: '' }));
+                        }
+                      }}
+                    >
+                      {availableCategories.map(cat => (
+                        <option key={cat} value={cat.toUpperCase()}>{cat.toUpperCase()}</option>
+                      ))}
+                      <option value="__custom__">+ Custom Category...</option>
+                    </select>
+                  ) : (
+                    <div className="admin-custom-input-group">
+                      <input
+                        type="text"
+                        placeholder="Enter category in CAPITAL"
+                        value={customCategoryInput}
+                        style={{ textTransform: 'uppercase' }}
+                        onChange={(e) => {
+                          const val = e.target.value.toUpperCase();
+                          setCustomCategoryInput(val);
+                          setFormData(prev => ({ ...prev, categoryId: val, category: val }));
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div className="admin-form-group">
+                  <label>2. Color Name</label>
+                  <input
+                    type="text"
+                    name="posColorName"
+                    value={formData.posColorName || ''}
+                    onChange={(e) => handlePosColorNameChange(e.target.value)}
+                    placeholder="e.g. Black, White, Navy Blue"
+                  />
+                  <small style={{ color: '#64748b' }}>Simple color name only (no hex picker required).</small>
+                </div>
+              </div>
+
+              <div className="admin-form-row">
+                <div className="admin-form-group price-field cost-field">
+                  <label>4. Purchase Price (INR) <span style={{ color: '#dc2626' }}>*</span></label>
+                  <div className="price-input-wrapper">
+                    <span>₹</span>
+                    <input
+                      type="number"
+                      name="costPrice"
+                      value={formData.costPrice}
+                      onChange={handleChange}
+                      placeholder="e.g. 450"
+                      min="0.01"
+                      step="any"
+                    />
+                  </div>
+                </div>
+
+                <div className="admin-form-group price-field">
+                  <label>5. MRP (INR) <span style={{ color: '#dc2626' }}>*</span></label>
+                  <div className="price-input-wrapper">
+                    <span>₹</span>
+                    <input
+                      type="number"
+                      name="mrp"
+                      value={formData.mrp}
+                      onChange={handleChange}
+                      placeholder="e.g. 999"
+                      min="1"
+                      step="any"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="admin-tax-box">
+                <label className="admin-checkbox-param" style={{ margin: 0, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    name="mrpIncludesTax"
+                    checked={formData.mrpIncludesTax === true}
+                    onChange={(e) => setFormData(prev => ({ ...prev, mrpIncludesTax: e.target.checked }))}
+                  />
+                  <span><strong>6. MRP Includes Tax (GST)</strong></span>
+                </label>
+                {formData.mrpIncludesTax ? (
+                  <p style={{ margin: '6px 0 0 26px', fontSize: '12.5px', color: '#166534', fontWeight: 600 }}>
+                    MRP is already inclusive of GST — GST will not be added again.
+                  </p>
+                ) : (
+                  <div style={{ marginTop: '12px', paddingTop: '12px', borderTop: '1px dashed #cbd5e1' }}>
+                    <div className="admin-form-row" style={{ alignItems: 'end' }}>
+                      <label className="admin-form-group" style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 0 }}>
+                        <input
+                          type="checkbox"
+                          name="gstEnabled"
+                          checked={formData.gstEnabled === true}
+                          onChange={(e) => setFormData(prev => ({
+                            ...prev,
+                            gstEnabled: e.target.checked,
+                            gstPercent: prev.gstPercent || configuredGstPercent
+                          }))}
+                        />
+                        <span>Apply existing GST tax configuration</span>
+                      </label>
+                      {formData.gstEnabled && (
+                        <div className="admin-form-group price-field" style={{ marginBottom: 0 }}>
+                          <label htmlFor="posGstPercent">GST percentage (%)</label>
+                          <input
+                            id="posGstPercent"
+                            type="number"
+                            min="0.01"
+                            max="100"
+                            step="0.01"
+                            placeholder="Enter configured GST %"
+                            value={formData.gstPercent}
+                            onChange={(e) => setFormData(prev => ({ ...prev, gstPercent: e.target.value }))}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="admin-pos-id-strip">
+                <div><span>Product ID:</span> <strong>#{productId}</strong></div>
+                <div><span>SKU:</span> <strong>{formData.sku || 'Assigned automatically when saved'}</strong></div>
+                <div><span>Product Number / Barcode:</span> <strong>{formData.barcode || 'Assigned automatically when saved'}</strong></div>
+              </div>
+            </section>
+          )}
+
+          {/* Full Website Basic Info (POS + WEBSITE mode) */}
+          {!isPosOnlyView && (<>
           <section className="admin-form-section">
             <h3>Basic Information</h3>
             <div className="admin-form-group">
@@ -2006,17 +2520,31 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
 
             <div className="admin-form-row" style={{ marginTop: 16, alignItems: 'end' }}>
               <label className="admin-form-group" style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <input
+                  type="checkbox"
+                  name="mrpIncludesTax"
+                  checked={formData.mrpIncludesTax === true}
+                  onChange={e => setFormData(prev => ({ ...prev, mrpIncludesTax: e.target.checked }))}
+                />
+                MRP Includes Tax (GST)
+              </label>
+              <label className="admin-form-group" style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <input type="checkbox" name="gstEnabled" checked={formData.gstEnabled === true}
-                  onChange={e => setFormData(prev => ({ ...prev, gstEnabled: e.target.checked }))} />
+                  onChange={e => setFormData(prev => ({ ...prev, gstEnabled: e.target.checked, gstPercent: prev.gstPercent || configuredGstPercent }))} />
                 Include GST in stock value
               </label>
               {formData.gstEnabled && <div className="admin-form-group price-field">
                 <label htmlFor="gstPercent">GST percentage</label>
                 <input id="gstPercent" type="number" min="0.01" max="100" step="0.01"
+                  placeholder="Enter configured GST %"
                   value={formData.gstPercent} onChange={e => setFormData(prev => ({ ...prev, gstPercent: e.target.value }))} />
               </div>}
             </div>
-            <p style={{ fontSize: 12, color: '#64748b' }}>Matches POS stock valuation. GST is not added to retail bills.</p>
+            <p style={{ fontSize: 12, color: '#64748b' }}>
+              {formData.mrpIncludesTax
+                ? 'MRP is inclusive of GST. Stock GST settings below apply only to POS stock valuation.'
+                : 'Follows existing store GST configuration. GST is not added on top of inclusive MRP prices.'}
+            </p>
 
             <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', marginTop: '10px' }}>
               {currentDiscount > 0 && (
@@ -2258,14 +2786,15 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
               showToast={showToast}
             />
           </section>
+          </>)}
 
           {/* Sizes & Inventory Section */}
           <section className="admin-form-section">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '16px' }}>
               <div>
-                <h3 style={{ margin: 0, paddingBottom: 0, border: 'none' }}>📦 Sizes & Inventory Management</h3>
+                <h3 style={{ margin: 0, paddingBottom: 0, border: 'none' }}>📦 {isPosOnlyView ? '3. Sizes & Stock (POS Inventory)' : 'Sizes & Inventory Management'}</h3>
                 <p className="admin-helper-text" style={{ margin: '4px 0 0' }}>
-                  Smart category sizing (Clothes in sizes, Perfumes in ml, Accessories in Free Size). Fully customizable with bulk stock options.
+                  Smart category sizing (Clothes in sizes, Perfumes in ml, Accessories in Free Size). Adding a new size keeps all existing SKUs and barcodes unchanged.
                 </p>
               </div>
               <span style={{ padding: '4px 10px', background: '#f1f5f9', color: '#0f172a', borderRadius: '6px', fontSize: '12px', fontWeight: 700, border: '1px solid #cbd5e1' }}>
@@ -2273,8 +2802,12 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
               </span>
             </div>
 
-            {/* Target Color Selector (Only if colors are defined) */}
-            {formData.colors.length > 0 ? (
+            {/* Target Color Selector (Full mode multi-color or POS color badge) */}
+            {isPosOnlyView ? (
+              <div style={{ padding: '10px 16px', background: '#f0f9ff', color: '#0369a1', border: '1px solid #bae6fd', borderRadius: '8px', fontSize: '13px', fontWeight: 600, marginBottom: '20px' }}>
+                🧾 POS Color: <strong>{toColorName(formData.posColorName) || 'Standard'}</strong> — Pick or add sizes below. Existing SKUs never change when adding sizes.
+              </div>
+            ) : formData.colors.length > 0 ? (
               <div style={{ padding: '14px 18px', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                   <label style={{ fontSize: '13px', fontWeight: 700, color: '#334155' }}>Managing sizes for color:</label>
@@ -2617,7 +3150,8 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
             )}
           </section>
 
-          {/* Custom Size Guide Builder */}
+          {/* Custom Size Guide Builder & Promotional Offers (POS + WEBSITE mode) */}
+          {!isPosOnlyView && (<>
           <section className="admin-form-section">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '8px' }}>
               <div>
@@ -3166,40 +3700,61 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
               )}
             </div>
           </section>
+          </>)}
         </div>
 
         {/* Right Sidebar: Publishing */}
         <div className="admin-form-sidebar">
           <section className="admin-form-section">
-            <h3>Publishing & Placement</h3>
-            <label className="admin-checkbox-param highlight-checkbox">
+            <h3>Visibility &amp; Status</h3>
+            <div className="admin-sidebar-visibility-summary">
+              <div className="admin-sidebar-vis-row">
+                <span>POS Availability:</span>
+                <strong style={{ color: formData.active === false ? '#64748b' : '#15803d' }}>
+                  {formData.active === false ? 'Inactive' : 'Active in POS'}
+                </strong>
+              </div>
+              <div className="admin-sidebar-vis-row">
+                <span>Public Website:</span>
+                <strong style={{ color: formData.active !== false && !isPosOnlyView ? '#15803d' : '#0369a1' }}>
+                  {formData.active === false ? 'Hidden' : (isPosOnlyView ? 'Hidden (POS Only)' : 'Visible on Website')}
+                </strong>
+              </div>
+            </div>
+
+            <label className="admin-checkbox-param highlight-checkbox" style={{ marginTop: '12px' }}>
               <input type="checkbox" name="active" checked={formData.active} onChange={handleChange} />
-              ACTIVE (Visible on Store)
+              Product Active (Available in POS)
             </label>
 
-            <label className="admin-checkbox-param highlight-checkbox" style={{
-              marginTop: '12px',
-              background: formData.isTrending ? '#fef3c7' : '#f8fafc',
-              borderColor: formData.isTrending ? '#f59e0b' : '#e2e8f0'
-            }}>
-              <input type="checkbox" name="isTrending" checked={!!formData.isTrending} onChange={handleChange} />
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontWeight: 700, color: formData.isTrending ? '#b45309' : '#334155' }}>
-                🔥 Feature in Trending Section
-              </span>
-            </label>
-            <p style={{ margin: '6px 0 0 28px', fontSize: '12px', color: '#64748b', lineHeight: 1.4 }}>
-              When enabled, this product appears in the "TRENDING NOW" carousel on the homepage.
-            </p>
+            {!isPosOnlyView && (
+              <>
+                <label className="admin-checkbox-param highlight-checkbox" style={{
+                  marginTop: '12px',
+                  background: formData.isTrending ? '#fef3c7' : '#f8fafc',
+                  borderColor: formData.isTrending ? '#f59e0b' : '#e2e8f0'
+                }}>
+                  <input type="checkbox" name="isTrending" checked={!!formData.isTrending} onChange={handleChange} />
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontWeight: 700, color: formData.isTrending ? '#b45309' : '#334155' }}>
+                    🔥 Feature in Trending Section
+                  </span>
+                </label>
+                <p style={{ margin: '6px 0 0 28px', fontSize: '12px', color: '#64748b', lineHeight: 1.4 }}>
+                  When enabled, this product appears in the "TRENDING NOW" carousel on the homepage.
+                </p>
+              </>
+            )}
           </section>
 
           <div className="admin-form-actions-bottom" style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginTop: '32px' }}>
             <button
+              type="button"
               onClick={() => handleSave(false)}
               disabled={submitting}
               className="admin-btn-primary"
               style={{ width: '100%', justifyContent: 'center', padding: '16px', fontSize: '15px' }}
             >
-              {submitting ? 'SAVING - DO NOT CLOSE...' : (isEdit ? '✓ SAVE CHANGES' : '🚀 PUBLISH PRODUCT')}
+              {submitting ? 'SAVING - DO NOT CLOSE...' : primarySaveLabel.toUpperCase()}
             </button>
             <button
               type="button"
