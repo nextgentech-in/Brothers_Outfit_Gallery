@@ -392,9 +392,9 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
     name: '',
     slug: '',
     sku: '',
-    displayMode: PRODUCT_DISPLAY_MODE.POS_ONLY,
+    displayMode: PRODUCT_DISPLAY_MODE.POS_AND_WEBSITE,
     posEnabled: true,
-    websiteVisible: false,
+    websiteVisible: true,
     posColorName: '',
     mrpIncludesTax: true,
     categoryId: 'SHIRTS',
@@ -430,7 +430,7 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
   });
 
   // Visibility & Publishing States
-  const [savedDisplayMode, setSavedDisplayMode] = useState(PRODUCT_DISPLAY_MODE.POS_ONLY);
+  const [savedDisplayMode, setSavedDisplayMode] = useState(PRODUCT_DISPLAY_MODE.POS_AND_WEBSITE);
   const [publishMissingFields, setPublishMissingFields] = useState([]);
   const [configuredGstPercent, setConfiguredGstPercent] = useState('');
 
@@ -538,13 +538,19 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
 
           // Keep saved colour names as stored, in CAPITALS (only fill in a missing swatch hex).
           // Renaming "Dark Indigo Blue" to a standard alias broke the link with its images.
-          const loadedColors = (data.colors || []).map(c => {
+          const rawLoadedColors = (data.colors || []).map(c => {
             const raw = typeof c === 'object' && c ? c : { name: String(c || '') };
             const std = normalizeToStandardColor(raw);
             if (!std) return raw;
             const sameName = String(std.name).trim().toLowerCase() === String(raw.name || '').trim().toLowerCase();
             return sameName ? std : { ...std, ...raw, name: toColorName(raw.name), hex: raw.hex || std.hex };
           }).map(c => ({ ...c, name: toColorName(c.name) })).filter(c => c.name);
+          const variantColorNames = [...new Set(
+            loadedVariants.map(v => toColorName(v.color)).filter(name => name && name.toLowerCase() !== 'standard')
+          )];
+          const loadedColors = rawLoadedColors.length > 0
+            ? rawLoadedColors
+            : variantColorNames.map(name => ({ ...(normalizeToStandardColor({ name }) || {}), name }));
           const canonicalColor = (name) => {
             const n = toColorName(name);
             const hit = loadedColors.find(c => c.name === n);
@@ -573,19 +579,18 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
           }
 
           const loadedDisplayMode = getProductDisplayMode(data);
-          const loadedPosColor = data.posColorName
-            || loadedColors[0]?.name
-            || loadedVariants.find(v => v.color && String(v.color).toLowerCase() !== 'standard')?.color
-            || '';
           setSavedDisplayMode(loadedDisplayMode);
           setPublishMissingFields([]);
+          if (loadedColors.length > 0) {
+            setSelectedVariantColor(loadedColors[0].name);
+          }
 
           setFormData({
             ...data,
             displayMode: loadedDisplayMode,
             posEnabled: data.posEnabled !== false,
             websiteVisible: loadedDisplayMode === PRODUCT_DISPLAY_MODE.POS_AND_WEBSITE,
-            posColorName: loadedPosColor,
+            posColorName: '',
             mrpIncludesTax: data.mrpIncludesTax !== undefined ? Boolean(data.mrpIncludesTax) : true,
             categoryId: prodCat,
             subCategory: currentSub,
@@ -797,46 +802,77 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
     });
   };
 
-  // Simple text color update in POS-only mode: preserves existing SKUs, barcodes & product numbers
-  const handlePosColorNameChange = (rawColor) => {
-    setFormData(prev => {
-      const prevColorNormalized = toColorName(prev.posColorName || prev.colors?.[0]?.name || '') || 'Standard';
-      const nextColorNormalized = toColorName(rawColor) || 'Standard';
-      const nextColors = rawColor.trim()
-        ? [{ ...(normalizeToStandardColor({ name: nextColorNormalized }) || {}), name: nextColorNormalized }]
-        : [];
-
-      const uniqueVariantColors = new Set((prev.variants || []).map(v => toColorName(v.color) || 'Standard'));
-      const shouldRenameVariants = !isEdit || uniqueVariantColors.size <= 1;
-
-      const updatedVariants = (prev.variants || []).map(v => {
-        const vColor = toColorName(v.color) || 'Standard';
-        if (!shouldRenameVariants && vColor !== prevColorNormalized) return v;
-        return {
-          ...v,
-          color: nextColorNormalized,
-          // Never modify an existing persisted SKU on edit; only keep draft SKU consistent before first save
-          sku: isEdit ? v.sku : buildVariantSku(prev.sku, nextColorNormalized, v.size, productId)
-        };
-      });
-
-      return {
-        ...prev,
-        posColorName: rawColor,
-        colors: nextColors.length > 0 ? nextColors : (isEdit && prev.colors?.length > 1 ? prev.colors : []),
-        variants: updatedVariants
-      };
+  // Multi-color helper for POS quick entry: preserves existing colors, variants & SKUs
+  const handleAddPosColor = (rawColor = formData.posColorName) => {
+    const cleanName = toColorName(rawColor);
+    if (!cleanName) {
+      showToast('Please enter a color name first (e.g. Black, White, Navy Blue).', 'warning');
+      return;
+    }
+    const baseColors = [...(formData.colors || [])];
+    // Preserve any non-Standard variant colors that may already exist before a chip was added
+    (formData.variants || []).forEach(v => {
+      const vCol = toColorName(v.color);
+      if (vCol && vCol.toLowerCase() !== 'standard' && !baseColors.some(c => c.name.toLowerCase() === vCol.toLowerCase())) {
+        const std = normalizeToStandardColor({ name: vCol });
+        baseColors.push(std ? { ...std, name: vCol } : { name: vCol });
+      }
     });
+
+    const existingColor = baseColors.find(c => c.name.toLowerCase() === cleanName.toLowerCase());
+    if (existingColor) {
+      setFormData(prev => ({ ...prev, colors: baseColors, posColorName: '' }));
+      setSelectedVariantColor(existingColor.name);
+      setApplyToAllColors(false);
+      showToast(`Switched active color to ${existingColor.name}. Pick sizes below.`, 'info');
+      return;
+    }
+
+    const std = normalizeToStandardColor({ name: cleanName });
+    const nextColorObj = std ? { ...std, name: cleanName } : { name: cleanName };
+    setFormData(prev => ({
+      ...prev,
+      colors: [...baseColors, nextColorObj],
+      posColorName: ''
+    }));
+    setSelectedVariantColor(cleanName);
+    setApplyToAllColors(false);
+    showToast(`Added color ${cleanName}. Now select sizes & stock for ${cleanName}.`, 'success');
+  };
+
+  const handleRemovePosColor = (colorNameToRemove) => {
+    const cleanTarget = toColorName(colorNameToRemove).toLowerCase();
+    const heldVariant = (formData.variants || []).find(v =>
+      toColorName(v.color).toLowerCase() === cleanTarget && Number(v.reserved ?? 0) > 0
+    );
+    if (heldVariant) {
+      showToast(`${colorNameToRemove} has stock held in a customer checkout right now and cannot be removed.`, 'error');
+      return;
+    }
+    const remainingColors = (formData.colors || []).filter(c => toColorName(c.name).toLowerCase() !== cleanTarget);
+    setFormData(prev => ({
+      ...prev,
+      colors: remainingColors,
+      variants: (prev.variants || []).filter(v => toColorName(v.color).toLowerCase() !== cleanTarget)
+    }));
+    if (toColorName(selectedVariantColor).toLowerCase() === cleanTarget) {
+      setSelectedVariantColor(remainingColors[0]?.name || '');
+    }
   };
 
   // Helper to determine active target colors (or 'Standard' if product has no color variations)
   const getTargetColors = () => {
-    if (formData.displayMode === PRODUCT_DISPLAY_MODE.POS_ONLY) {
-      return [toColorName(formData.posColorName) || 'Standard'];
+    if (formData.displayMode === PRODUCT_DISPLAY_MODE.POS_ONLY && String(formData.posColorName || '').trim() && !applyToAllColors) {
+      return [toColorName(formData.posColorName)];
     }
-    if (!formData.colors || formData.colors.length === 0) return ['Standard'];
-    if (applyToAllColors) return formData.colors.map(c => c.name);
-    return [selectedVariantColor || formData.colors[0]?.name || 'Standard'];
+    if (formData.colors && formData.colors.length > 0) {
+      if (applyToAllColors) return formData.colors.map(c => c.name);
+      const validSelected = selectedVariantColor && formData.colors.some(c => c.name === selectedVariantColor)
+        ? selectedVariantColor
+        : formData.colors[0].name;
+      return [validSelected];
+    }
+    return ['Standard'];
   };
 
   // Add single size with custom initial stock and optional price
@@ -844,12 +880,29 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
     if (!size || !String(size).trim()) return;
     const cleanSize = String(size).trim();
     const colorsToTarget = getTargetColors();
+    const typedPosColor = formData.displayMode === PRODUCT_DISPLAY_MODE.POS_ONLY && String(formData.posColorName || '').trim()
+      ? toColorName(formData.posColorName)
+      : '';
+    if (typedPosColor) {
+      setSelectedVariantColor(typedPosColor);
+    }
 
     setFormData(prev => {
       const fallbackSelling = prev.salePrice || (prev.displayMode === PRODUCT_DISPLAY_MODE.POS_ONLY ? prev.mrp : '');
       const defaultPrice = (price !== null && price !== '' && !isNaN(Number(price)))
         ? parseFloat(price)
         : (fallbackSelling ? parseFloat(fallbackSelling) : '');
+
+      // Auto-lock typed POS color into colors list so adding another color later never overwrites it
+      let nextColors = prev.colors || [];
+      let clearTypedPosColor = false;
+      if (typedPosColor) {
+        if (!nextColors.some(c => c.name.toLowerCase() === typedPosColor.toLowerCase())) {
+          const std = normalizeToStandardColor({ name: typedPosColor });
+          nextColors = [...nextColors, std ? { ...std, name: typedPosColor } : { name: typedPosColor }];
+        }
+        clearTypedPosColor = true;
+      }
 
       const updatedVariants = [...prev.variants];
       colorsToTarget.forEach(colName => {
@@ -877,18 +930,40 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
       if (updatedVariants.length > 0 && !updatedVariants.some(v => v.isDefaultPrice)) {
         updatedVariants[0].isDefaultPrice = true;
       }
-      return { ...prev, variants: updatedVariants };
+      return {
+        ...prev,
+        colors: nextColors,
+        ...(clearTypedPosColor ? { posColorName: '' } : {}),
+        variants: updatedVariants
+      };
     });
   };
 
   // 1-Click Batch Add multiple sizes with preset stock and optional price
   const handleBatchAddSizes = (sizesList, batchStock = 10, batchPrice = null) => {
     const colorsToTarget = getTargetColors();
+    const typedPosColor = formData.displayMode === PRODUCT_DISPLAY_MODE.POS_ONLY && String(formData.posColorName || '').trim()
+      ? toColorName(formData.posColorName)
+      : '';
+    if (typedPosColor) {
+      setSelectedVariantColor(typedPosColor);
+    }
+
     setFormData(prev => {
       const fallbackSelling = prev.salePrice || (prev.displayMode === PRODUCT_DISPLAY_MODE.POS_ONLY ? prev.mrp : '');
       const defaultPrice = (batchPrice !== null && batchPrice !== '' && !isNaN(Number(batchPrice)))
         ? parseFloat(batchPrice)
         : (fallbackSelling ? parseFloat(fallbackSelling) : '');
+
+      let nextColors = prev.colors || [];
+      let clearTypedPosColor = false;
+      if (typedPosColor) {
+        if (!nextColors.some(c => c.name.toLowerCase() === typedPosColor.toLowerCase())) {
+          const std = normalizeToStandardColor({ name: typedPosColor });
+          nextColors = [...nextColors, std ? { ...std, name: typedPosColor } : { name: typedPosColor }];
+        }
+        clearTypedPosColor = true;
+      }
 
       const updatedVariants = [...prev.variants];
       colorsToTarget.forEach(colName => {
@@ -916,7 +991,12 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
       if (updatedVariants.length > 0 && !updatedVariants.some(v => v.isDefaultPrice)) {
         updatedVariants[0].isDefaultPrice = true;
       }
-      return { ...prev, variants: updatedVariants };
+      return {
+        ...prev,
+        colors: nextColors,
+        ...(clearTypedPosColor ? { posColorName: '' } : {}),
+        variants: updatedVariants
+      };
     });
   };
 
@@ -1696,7 +1776,8 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
       if (saveAndNew) {
         showToast(`Product "${result?.name || formData.name}" saved! Ready to add next product.`, 'success');
         setProductId(generateProductId());
-        setSavedDisplayMode(PRODUCT_DISPLAY_MODE.POS_ONLY);
+        setSavedDisplayMode(PRODUCT_DISPLAY_MODE.POS_AND_WEBSITE);
+        setSelectedVariantColor('');
         setPublishMissingFields([]);
         setIsCustomCategory(false);
         setCustomCategoryInput('');
@@ -1706,9 +1787,9 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
           name: '',
           slug: '',
           sku: '',
-          displayMode: PRODUCT_DISPLAY_MODE.POS_ONLY,
+          displayMode: PRODUCT_DISPLAY_MODE.POS_AND_WEBSITE,
           posEnabled: true,
-          websiteVisible: false,
+          websiteVisible: true,
           posColorName: '',
           mrpIncludesTax: true,
           categoryId: formData.categoryId || 'SHIRTS',
@@ -1959,7 +2040,7 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
                 <p className="admin-helper-text" style={{ margin: 0 }}>
                   {isEdit
                     ? 'Control whether this existing product appears in POS only or in both POS and your public website. SKUs, Product Number, prices & stock are always preserved.'
-                    : 'Choose where this new product should be available. Default is POS ONLY.'}
+                    : 'Choose where this new product should be available. Default is POS + WEBSITE.'}
                 </p>
               </div>
               {isEdit && (
@@ -1999,7 +2080,6 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
                 <div className="admin-visibility-card-body">
                   <div className="admin-visibility-card-title">
                     <span>POS ONLY</span>
-                    {!isEdit && <span className="admin-visibility-default-badge">Default</span>}
                   </div>
                   <p className="admin-visibility-card-desc">
                     Product will be available in POS billing and inventory but will NOT appear on my public shopping website.
@@ -2018,6 +2098,7 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
                 <div className="admin-visibility-card-body">
                   <div className="admin-visibility-card-title">
                     <span>POS + WEBSITE</span>
+                    {!isEdit && <span className="admin-visibility-default-badge">Default</span>}
                   </div>
                   <p className="admin-visibility-card-desc">
                     Product will be available in both POS and the public shopping website.
@@ -2114,15 +2195,65 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
                 </div>
 
                 <div className="admin-form-group">
-                  <label>2. Color Name</label>
-                  <input
-                    type="text"
-                    name="posColorName"
-                    value={formData.posColorName || ''}
-                    onChange={(e) => handlePosColorNameChange(e.target.value)}
-                    placeholder="e.g. Black, White, Navy Blue"
-                  />
-                  <small style={{ color: '#64748b' }}>Simple color name only (no hex picker required).</small>
+                  <label>2. Color Name(s)</label>
+                  <div className="admin-custom-input-group">
+                    <input
+                      type="text"
+                      name="posColorName"
+                      value={formData.posColorName || ''}
+                      onChange={(e) => setFormData(prev => ({ ...prev, posColorName: e.target.value }))}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddPosColor();
+                        }
+                      }}
+                      placeholder={formData.colors.length > 0 ? 'Add another color (e.g. White, Olive)' : 'e.g. Black, White, Navy Blue'}
+                    />
+                    <button
+                      type="button"
+                      className="admin-btn-secondary"
+                      onClick={() => handleAddPosColor()}
+                      style={{ padding: '10px 14px', whiteSpace: 'nowrap', background: '#0f172a', color: '#ffffff', borderColor: '#0f172a', fontWeight: 700 }}
+                    >
+                      + Add Color
+                    </button>
+                  </div>
+                  <small style={{ color: '#64748b', display: 'block', marginTop: 4 }}>
+                    Simple color name only (no hex picker). Click <strong>+ Add Color</strong> to add multiple colors, then select different sizes per color below.
+                  </small>
+                  {formData.colors.length > 0 && (
+                    <div className="admin-pos-color-chips">
+                      {formData.colors.map((c) => {
+                        const isCurrentTarget = !applyToAllColors && getTargetColors()[0] === c.name;
+                        const sizeCount = formData.variants.filter(v => toColorName(v.color) === c.name).length;
+                        return (
+                          <div key={c.name} className={`admin-pos-color-chip ${isCurrentTarget ? 'is-active' : ''}`}>
+                            <button
+                              type="button"
+                              className="admin-pos-color-chip-select"
+                              onClick={() => {
+                                setApplyToAllColors(false);
+                                setSelectedVariantColor(c.name);
+                              }}
+                              title={`Select ${c.name} to add or edit its sizes`}
+                            >
+                              {isCurrentTarget ? '✓ ' : ''}{c.name} ({sizeCount})
+                            </button>
+                            <button
+                              type="button"
+                              className="admin-pos-color-chip-remove"
+                              onClick={() => handleRemovePosColor(c.name)}
+                              title={`Remove ${c.name}`}
+                              aria-label={`Remove ${c.name}`}
+                            >
+                              ×
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -2802,17 +2933,13 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
               </span>
             </div>
 
-            {/* Target Color Selector (Full mode multi-color or POS color badge) */}
-            {isPosOnlyView ? (
-              <div style={{ padding: '10px 16px', background: '#f0f9ff', color: '#0369a1', border: '1px solid #bae6fd', borderRadius: '8px', fontSize: '13px', fontWeight: 600, marginBottom: '20px' }}>
-                🧾 POS Color: <strong>{toColorName(formData.posColorName) || 'Standard'}</strong> — Pick or add sizes below. Existing SKUs never change when adding sizes.
-              </div>
-            ) : formData.colors.length > 0 ? (
+            {/* Target Color Selector (Works for both POS multi-color and Website multi-color) */}
+            {formData.colors.length > 0 ? (
               <div style={{ padding: '14px 18px', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                   <label style={{ fontSize: '13px', fontWeight: 700, color: '#334155' }}>Managing sizes for color:</label>
                   <select
-                    value={selectedVariantColor || formData.colors[0]?.name}
+                    value={getTargetColors()[0] || formData.colors[0]?.name}
                     onChange={(e) => setSelectedVariantColor(e.target.value)}
                     disabled={applyToAllColors}
                     style={{ padding: '6px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', fontWeight: 700, background: '#fff' }}
@@ -2827,8 +2954,12 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
                     onChange={(e) => setApplyToAllColors(e.target.checked)}
                     style={{ width: '16px', height: '16px', accentColor: '#0f172a' }}
                   />
-                  Apply added sizes & stock to ALL colors at once
+                  Apply added sizes &amp; stock to ALL colors at once
                 </label>
+              </div>
+            ) : isPosOnlyView ? (
+              <div style={{ padding: '10px 16px', background: '#f0f9ff', color: '#0369a1', border: '1px solid #bae6fd', borderRadius: '8px', fontSize: '13px', fontWeight: 600, marginBottom: '20px' }}>
+                🧾 Adding sizes for color: <strong>{toColorName(formData.posColorName) || 'Standard'}</strong> — To add more colors with different sizes, type each color in <strong>2. Color Name(s)</strong> and click <strong>+ Add Color</strong>.
               </div>
             ) : (
               <div style={{ padding: '10px 16px', background: '#f0fdf4', color: '#166534', border: '1px solid #bbf7d0', borderRadius: '8px', fontSize: '13px', fontWeight: 600, marginBottom: '20px' }}>
@@ -3016,12 +3147,15 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
                 </div>
 
                 {/* Responsive Table Wrapper */}
+                {(() => {
+                  const showColorColumn = formData.colors.length > 0 || formData.variants.some(v => v.color && String(v.color).toLowerCase() !== 'standard');
+                  return (
                 <div className="admin-table-scroll-wrapper">
                   <table className="admin-variant-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
                     <thead>
                       <tr>
                         <th style={{ width: '140px', textAlign: 'center' }}>FRONT PRICE (TICK)</th>
-                        {formData.colors.length > 0 && <th>COLOR</th>}
+                        {showColorColumn && <th>COLOR</th>}
                         <th>SIZE / VOLUME</th>
                         <th>SKU</th>
                         <th>PRICE (₹)</th>
@@ -3062,7 +3196,7 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
                               </span>
                             </label>
                           </td>
-                          {formData.colors.length > 0 && (
+                          {showColorColumn && (
                             <td><strong>{v.color}</strong></td>
                           )}
                           <td>
@@ -3137,6 +3271,8 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
                     </tbody>
                   </table>
                 </div>
+                  );
+                })()}
 
                 <div className="admin-total-stock-banner" style={{ marginTop: '16px' }}>
                   TOTAL PRODUCT STOCK (ALL SIZES COMBINED): <strong>{calculatedTotalStock} UNITS</strong>

@@ -1694,3 +1694,53 @@
   color: #475569;
 }
 
+.admin-pos-color-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.admin-pos-color-chip {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  overflow: hidden;
+  transition: all 0.15s ease;
+}
+
+.admin-pos-color-chip.is-active {
+  border-color: #0f172a;
+  background: #0f172a;
+  color: #ffffff;
+}
+
+.admin-pos-color-chip-select {
+  background: transparent;
+  border: none;
+  padding: 5px 10px 5px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  color: inherit;
+  cursor: pointer;
+}
+
+.admin-pos-color-chip-remove {
+  background: transparent;
+  border: none;
+  border-left: 1px solid rgba(148, 163, 184, 0.35);
+  padding: 5px 9px;
+  font-size: 13px;
+  font-weight: 800;
+  color: inherit;
+  cursor: pointer;
+  opacity: 0.75;
+}
+
+.admin-pos-color-chip-remove:hover {
+  opacity: 1;
+}
+
+

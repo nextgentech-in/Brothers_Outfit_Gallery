@@ -338,3 +338,39 @@ test('Storefront productService queries exclude POS-only products across Shop, A
   assert.equal((await service.getProductBySlug('website-visible-tee', true))?.id, 'p-web');
 });
 
+test('Multi-color POS ONLY product saves independent sizes per color with unique sequential SKUs', async () => {
+  const multiColorRes = await upsert('pos-multi-color-1', {
+    name: 'Classic Cotton Shirt',
+    slug: 'classic-cotton-shirt',
+    categoryId: 'SHIRTS',
+    category: 'SHIRTS',
+    colors: [{ name: 'BLACK' }, { name: 'WHITE' }],
+    mrp: 1199,
+    costPrice: 520,
+    mrpIncludesTax: true,
+    displayMode: PRODUCT_DISPLAY_MODE.POS_ONLY,
+    variants: [
+      { id: 'black-s', color: 'BLACK', size: 'S', sku: 'AUTO-BLACK-S', stock: 4 },
+      { id: 'black-l', color: 'BLACK', size: 'L', sku: 'AUTO-BLACK-L', stock: 6 },
+      { id: 'white-m', color: 'WHITE', size: 'M', sku: 'AUTO-WHITE-M', stock: 5 },
+      { id: 'white-xl', color: 'WHITE', size: 'XL', sku: 'AUTO-WHITE-XL', stock: 3 }
+    ]
+  }, true);
+  assert.equal(multiColorRes.status, 201, JSON.stringify(multiColorRes.body));
+  const multiSaved = { id: 'pos-multi-color-1', ...records.get('products/pos-multi-color-1') };
+  assert.equal(multiSaved.variants.length, 4);
+  assert.equal(multiSaved.stock, 18);
+  assert.deepEqual(
+    multiSaved.variants.map(v => `${v.color}:${v.size}:${v.sku}`),
+    [
+      'BLACK:S:BOG-000043-V001',
+      'BLACK:L:BOG-000043-V002',
+      'WHITE:M:BOG-000043-V003',
+      'WHITE:XL:BOG-000043-V004'
+    ]
+  );
+  assert.equal(isProductPosEnabled(multiSaved), true);
+  assert.equal(isProductWebsiteVisible(multiSaved), false);
+});
+
+
