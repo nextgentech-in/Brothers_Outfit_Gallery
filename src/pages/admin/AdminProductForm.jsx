@@ -37,7 +37,7 @@ const CATEGORY_SIZES_MAP = {
   'POLO T-SHIRTS': ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', 'Free Size'],
   'JEANS': ['28', '30', '32', '34', '36', '38', '40', '42'],
   'TROUSERS': ['28', '30', '32', '34', '36', '38', '40', '42'],
-  'PAJAMAS': ['S', 'M', 'L', 'XL', 'XXL', '3XL', '36', '38', '40', '42', '44', 'Free Size'],
+  'PYJAMA': ['S', 'M', 'L', 'XL', 'XXL', '3XL', '36', '38', '40', '42', '44', 'Free Size'],
   'SHORTS': ['28', '30', '32', '34', '36', '38', '40', '42'],
   'JACKETS': ['S', 'M', 'L', 'XL', 'XXL', '3XL'],
   'HOODIES': ['S', 'M', 'L', 'XL', 'XXL', '3XL'],
