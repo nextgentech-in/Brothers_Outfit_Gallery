@@ -3,6 +3,8 @@
   position: relative;
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  height: 100%;
   background: transparent;
   border: none;
   border-radius: 0;
@@ -103,7 +105,7 @@
 
 .card-img-counter {
   position: absolute;
-  top: 10px;
+  bottom: 10px;
   right: 10px;
   background: rgba(15, 23, 42, 0.7);
   backdrop-filter: blur(6px);
@@ -283,6 +285,8 @@
   line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  overflow-wrap: anywhere;
+  min-height: calc(2em * 1.35); /* always reserve 2 lines so rows stay aligned */
   transition: color 0.2s ease;
   letter-spacing: 0.2px;
 }
@@ -299,6 +303,7 @@
 }
 
 .product-card__size {
+  min-width: 30px;
   padding: 3px 8px;
   border: 1px solid rgba(0, 0, 0, 0.12);
   border-radius: 3px;
@@ -328,17 +333,19 @@
   cursor: not-allowed;
 }
 
-/* Price Area */
+/* Price Area — pushed to the bottom so price + buttons align across a row */
 .product-card__price-area {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  margin-top: auto;
 }
 
 .product-card__price-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
 }
 
 .product-card__compare-price {
@@ -383,7 +390,7 @@
 .product-card__btn-group {
   display: flex;
   gap: 8px;
-  margin-top: 12px;
+  margin-top: 4px;
 }
 
 /* Primary Action: Gold Add-to-Cart (or Outline Choose Options) */
@@ -501,19 +508,11 @@
   .product-card__name {
     font-size: 11.5px;
     line-height: 1.35;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-    min-height: 31px; /* Keeps card heights aligned across 2-column mobile grid */
   }
 
   .product-card__price-area {
     gap: 2px;
-    margin-top: 2px;
-    flex-wrap: wrap;
-    align-items: baseline;
+    padding-top: 2px;
   }
 
   .product-card__price {
@@ -535,30 +534,21 @@
 
   .product-card__sizes {
     display: flex;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
-    touch-action: pan-x;
+    flex-wrap: wrap;
     gap: 4px;
-    margin: 4px 0;
-    padding: 2px 0;
-  }
-
-  .product-card__sizes::-webkit-scrollbar {
-    display: none;
+    margin: 2px 0;
+    min-width: 0;
   }
 
   .product-card__size {
-    padding: 4px 7px;
+    padding: 3px 6px;
     font-size: 9.5px;
-    min-width: 24px;
+    min-width: 26px;
     min-height: 24px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     text-align: center;
-    flex-shrink: 0;
   }
 
   .product-card__btn-group {
@@ -591,6 +581,19 @@
     width: 32px;
     height: 32px;
     top: 6px;
+    right: 6px;
+  }
+
+  .product-card__badges {
+    top: 8px;
+    left: 8px;
+    right: 44px; /* never run under the wishlist button */
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .card-img-counter {
+    bottom: 6px;
     right: 6px;
   }
 
