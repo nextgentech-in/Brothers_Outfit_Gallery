@@ -66,7 +66,7 @@ const SUB_CATEGORY_MAP = {
   'SHIRTS': ['CASUAL', 'FORMAL', 'PRINTED', 'LINEN', 'DENIM', 'OXFORD', 'MANDARIN COLLAR', 'HALF SLEEVE'],
   'JEANS': ['SKINNY', 'SLIM FIT', 'REGULAR', 'BAGGY', 'WIDE LEG', 'RIPPED', 'BOOTCUT', 'TAPERED', 'MOM FIT', 'STRAIGHT FIT', 'NARROW FIT'],
   'TROUSERS': ['CARGO', 'CHINO', 'JOGGER', 'FORMAL', 'PLEATED', 'STRAIGHT FIT', 'SLIM FIT'],
-  'PAJAMAS': ['COTTON PAJAMA', 'LOUNGE PAJAMA', 'ALIGARHI PAJAMA', 'CHURIDAR PAJAMA'],
+  'PYJAMA': ['COTTON PYJAMA', 'LOUNGE PYJAMA', 'ALIGARHI PYJAMA', 'CHURIDAR PYJAMA'],
   'SHORTS': ['CARGO', 'CHINO', 'DENIM', 'SPORTS', 'CASUAL', 'BERMUDA', 'RUNNING'],
   'JACKETS': ['BOMBER', 'DENIM', 'PUFFER', 'WINDBREAKER', 'VARSITY', 'LEATHER', 'QUILTED'],
   'HOODIES': ['PULLOVER', 'ZIP-UP', 'CROPPED', 'OVERSIZED', 'SLEEVELESS', 'GRAPHIC'],
@@ -89,7 +89,7 @@ const SUB_CATEGORY_MAP = {
 const COMMON_BATCH_SIZES = {
   'KURTA': ['36', '38', '40', '42', '44', '46'],
   'KURTA WITH KOTI': ['36', '38', '40', '42', '44', '46'],
-  'PAJAMAS': ['S', 'M', 'L', 'XL', 'XXL'],
+  'PYJAMA': ['S', 'M', 'L', 'XL', 'XXL'],
   'VEST': ['S', 'M', 'L', 'XL', 'XXL'],
   'UNDERWEAR': ['S', 'M', 'L', 'XL', 'XXL'],
   'UNDERGARMENTS': ['S', 'M', 'L', 'XL', 'XXL'],
@@ -117,7 +117,7 @@ const BASE_CATEGORIES = [
   'POLO T-SHIRTS',
   'JEANS',
   'TROUSERS',
-  'PAJAMAS',
+  'PYJAMA',
   'JACKETS',
   'HOODIES',
   'SHORTS',
@@ -315,7 +315,7 @@ const SIZE_GUIDE_TEMPLATES = {
       ['3XL (100cm)', '38-40', '95-100'],
     ]
   },
-  'PAJAMAS': {
+  'PYJAMA': {
     columns: ['Size', 'Waist (in)', 'Length (in)'],
     rows: [
       ['S', '28-30', '39'],
