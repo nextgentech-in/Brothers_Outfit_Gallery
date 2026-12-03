@@ -3,6 +3,8 @@
   position: relative;
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  height: 100%;
   background: #fff;
   border: 1px solid rgba(0, 0, 0, 0.08);
   /* slightly stronger border */
@@ -144,6 +146,8 @@
   line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  overflow-wrap: anywhere;
+  min-height: calc(2em * 1.4); /* reserve 2 lines so rows stay aligned */
   letter-spacing: 0.2px;
   transition: color 0.2s ease;
 }
@@ -259,7 +263,8 @@
 .sale-card__btn-group {
   display: flex;
   gap: 8px;
-  margin-top: 12px;
+  margin-top: auto; /* pin buttons to the card bottom so rows align */
+  padding-top: 4px;
 }
 
 .sale-card__add-btn {
@@ -365,7 +370,7 @@
   }
 
   .sale-card__btn-group {
-    margin-top: 6px;
+    margin-top: auto;
     gap: 0;
     width: 100%;
   }

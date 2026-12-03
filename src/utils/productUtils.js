@@ -44,6 +44,30 @@ export function isClothingProduct(product) {
   return hasApparelSizes;
 }
 
+const LETTER_SIZE_ORDER = ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', '2XL', 'XXXL', '3XL', '4XL', '5XL', '6XL'];
+
+/**
+ * Sort sizes into a natural order so every card/page shows them consistently:
+ * letter sizes (XS → 5XL), then numeric sizes ascending (28, 30 … 44, 95cm),
+ * then anything else (e.g. "Free Size") in its original order.
+ * @param {string[]} sizes
+ * @returns {string[]}
+ */
+export function sortSizes(sizes) {
+  const rank = (size) => {
+    const upper = String(size).trim().toUpperCase();
+    const letterIdx = LETTER_SIZE_ORDER.indexOf(upper);
+    if (letterIdx !== -1) return [0, letterIdx];
+    const num = parseFloat(upper);
+    if (!isNaN(num)) return [1, num];
+    return [2, 0];
+  };
+  return sizes
+    .map((size, index) => ({ size, index, r: rank(size) }))
+    .sort((a, b) => (a.r[0] - b.r[0]) || (a.r[1] - b.r[1]) || (a.index - b.index))
+    .map(({ size }) => size);
+}
+
 /**
  * Extract all in-stock available sizes from a product.
  * Returns only sizes that currently have stock > 0.
@@ -85,13 +109,13 @@ export function getAvailableProductSizes(product, targetColor = null) {
       }
     });
 
-    return Array.from(inStockSizes);
+    return sortSizes(Array.from(inStockSizes));
   }
 
   // 2. If product has no variants, check if sizes array exists and product has positive stock
   if (Array.isArray(product.sizes) && product.sizes.length > 0) {
     if (!isNaN(totalStock) && totalStock <= 0) return [];
-    return product.sizes
+    return sortSizes(product.sizes
       .map(s => {
         if (typeof s === 'object' && s !== null) {
           // If size object has its own stock, check it
@@ -102,7 +126,7 @@ export function getAvailableProductSizes(product, targetColor = null) {
         return String(s);
       })
       .map(s => String(s).trim())
-      .filter(Boolean);
+      .filter(Boolean));
   }
 
   return [];
@@ -125,9 +149,9 @@ export function getProductSizes(product, inStockOnly = false) {
   const fromVariants = Array.isArray(product.variants)
     ? product.variants.map(v => v.size || '')
     : [];
-  return [...new Set([...fromSizes, ...fromVariants])]
+  return sortSizes([...new Set([...fromSizes, ...fromVariants]
     .map(s => String(s).trim())
-    .filter(Boolean);
+    .filter(Boolean))]);
 }
 
 /**

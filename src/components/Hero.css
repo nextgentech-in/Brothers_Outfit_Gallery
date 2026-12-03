@@ -373,8 +373,9 @@
     font-size: 12px;
   }
 
+  /* Hidden on tablets/phones: it collides with the stacked CTA buttons */
   .hero__scroll-indicator {
-    bottom: 20px;
+    display: none;
   }
 }
 
