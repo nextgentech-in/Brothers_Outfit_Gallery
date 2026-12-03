@@ -48,9 +48,12 @@ export function AuthProvider({ children }) {
         import.meta.env.VITE_ADMIN_EMAIL,
         'setupatel01@gmail.com',
         'setupatel441@gmail.com'
-      ];
+      ].filter(Boolean).map(email => email.toLowerCase());
 
-      if (effectiveEmail && adminEmails.includes(effectiveEmail)) {
+      // Only a verified sign-in email counts; the server and Firestore rules
+      // apply the same check before allowing any admin action.
+      const emailVerified = Boolean(authUser?.emailVerified ?? auth.currentUser?.emailVerified);
+      if (effectiveEmail && emailVerified && adminEmails.includes(effectiveEmail.toLowerCase())) {
         isAdmin = true;
       }
 
@@ -81,9 +84,7 @@ export function AuthProvider({ children }) {
 
       if (docSnap.exists()) {
         const data = docSnap.data();
-        if (!isAdmin && data.email && adminEmails.includes(data.email)) {
-          isAdmin = true;
-        }
+        // The profile document is user-editable, so its email never grants admin.
         setUserProfile({ id: docSnap.id, ...data, isAdmin });
       } else {
         // Auto-create a basic profile for newly authenticated users.

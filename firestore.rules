@@ -11,11 +11,19 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
-    // Admin authority comes only from a verified email or the protected admins
-    // collection. Never trust role/isAdmin fields on a user-editable profile.
+    // Email/password sign-up is open, so an email address only counts once
+    // Firebase has verified that the account owns it.
+    function hasVerifiedEmail(email) {
+      return isAuthenticated() && request.auth.token.email_verified == true &&
+        request.auth.token.email == email;
+    }
+
+    // Admin authority comes only from a VERIFIED admin email or the protected
+    // admins collection. Never trust role/isAdmin fields on a user-editable profile.
     function isAdmin() {
       return isAuthenticated() && (
-        request.auth.token.email in ['setupatel01@gmail.com', 'setupatel441@gmail.com'] ||
+        (request.auth.token.email_verified == true &&
+         request.auth.token.email in ['setupatel01@gmail.com', 'setupatel441@gmail.com']) ||
         (exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
          get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'admin')
       );
@@ -32,19 +40,17 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // Orders: created only by the trusted server (Firebase Admin SDK bypasses these
-    // rules). Browser clients may read their own orders, request cancellation, or link an exchange request.
+    // Orders: created and cancelled only by the trusted server (Firebase Admin SDK
+    // bypasses these rules), because cancellation must restore stock in the same
+    // transaction. Browser clients may read their own orders and link an exchange request.
     match /orders/{orderId} {
       allow create: if isAdmin();
-      allow read: if isAdmin() || (isAuthenticated() && (resource.data.userId == request.auth.uid || resource.data.userEmail == request.auth.token.email));
+      allow read: if isAdmin() || (isAuthenticated() && (resource.data.userId == request.auth.uid || hasVerifiedEmail(resource.data.userEmail)));
       allow update: if isAdmin() || (
         isAuthenticated() &&
-        resource.data.userId == request.auth.uid && (
-          (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'cancellationReason', 'cancelledAt', 'updatedAt']) &&
-           request.resource.data.status == 'Cancelled') ||
-          (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['hasExchangeRequest', 'latestExchangeId', 'latestExchangeStatus', 'updatedAt']) &&
-           request.resource.data.latestExchangeStatus == 'PENDING_ADMIN_REVIEW')
-        )
+        resource.data.userId == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['hasExchangeRequest', 'latestExchangeId', 'latestExchangeStatus', 'updatedAt']) &&
+        request.resource.data.latestExchangeStatus == 'PENDING_ADMIN_REVIEW'
       );
       allow delete: if isAdmin();
     }
@@ -53,10 +59,10 @@ service cloud.firestore {
     match /users/{userId} {
       allow read: if isOwner(userId) || isAdmin();
       allow create: if isOwner(userId) &&
-                    !request.resource.data.keys().hasAny(['isAdmin', 'role']);
+                    !request.resource.data.keys().hasAny(['isAdmin', 'role', 'admin', 'roles']);
       allow update: if isAdmin() || (
         isOwner(userId) &&
-        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['isAdmin', 'role'])
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['isAdmin', 'role', 'admin', 'roles'])
       );
       allow delete: if isAdmin();
     }
@@ -68,20 +74,26 @@ service cloud.firestore {
     }
 
     // Reviews: public read; authenticated customers can post; admin can moderate
+    function validReviewBody() {
+      return request.resource.data.rating is number &&
+        request.resource.data.rating >= 1 &&
+        request.resource.data.rating <= 5 &&
+        request.resource.data.comment is string &&
+        request.resource.data.comment.size() <= 2000;
+    }
+
     match /reviews/{reviewId} {
       allow read: if true;
       allow create: if isAuthenticated() &&
                     request.resource.data.userId == request.auth.uid &&
-                    request.resource.data.rating is number &&
-                    request.resource.data.rating >= 1 &&
-                    request.resource.data.rating <= 5;
+                    validReviewBody();
+      // Authors may edit their text and rating, never moderation or product fields.
       allow update: if isAdmin() || (
         isAuthenticated() &&
         resource.data.userId == request.auth.uid &&
         request.resource.data.userId == resource.data.userId &&
-        request.resource.data.rating is number &&
-        request.resource.data.rating >= 1 &&
-        request.resource.data.rating <= 5
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['status', 'verifiedPurchase', 'productId', 'adminReply', 'featured']) &&
+        validReviewBody()
       );
       allow delete: if isAdmin() || (isAuthenticated() && resource.data.userId == request.auth.uid);
     }
@@ -105,7 +117,10 @@ service cloud.firestore {
       allow create: if isAdmin() || (
         isAuthenticated() &&
         request.resource.data.userId == request.auth.uid &&
-        request.resource.data.status == 'PENDING_ADMIN_REVIEW'
+        request.resource.data.status == 'PENDING_ADMIN_REVIEW' &&
+        request.resource.data.orderId is string &&
+        exists(/databases/$(database)/documents/orders/$(request.resource.data.orderId)) &&
+        get(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.userId == request.auth.uid
       );
       allow update, delete: if isAdmin();
     }
@@ -119,6 +134,12 @@ service cloud.firestore {
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'readAt'])
       );
       allow create, delete: if isAdmin();
+    }
+
+    // Everything else (POS/ERP collections, stock ledgers, SKU registries, auth
+    // state) is server-only. This is Firestore's default; stated for clarity.
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }

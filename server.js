@@ -9,18 +9,15 @@ import { fileURLToPath } from 'url';
 import nodemailer from 'nodemailer';
 import { cert, getApps, initializeApp as initializeAdminApp } from 'firebase-admin/app';
 import { FieldValue, getFirestore as getAdminFirestore } from 'firebase-admin/firestore';
+import { getAuth as getAdminAuth } from 'firebase-admin/auth';
 import {
   INTERNAL_STATUS,
   normalizeShipmentStatus,
   canTransitionStatus,
-  calculateTimelineStep,
-  formatDeliveryTimestamp
+  calculateTimelineStep
 } from './src/utils/shipmentStatus.js';
 import {
   EXCHANGE_STATUS,
-  EXCHANGE_REASONS,
-  checkExchangeEligibility,
-  isValidExchangeTransition,
   DEFAULT_EXCHANGE_WINDOW_DAYS
 } from './src/utils/exchangeConstants.js';
 import { registerPosSyncRoutes } from './src/server/posSync.js';
@@ -37,7 +34,10 @@ if (fs.existsSync(envPath)) {
       acc[key.trim()] = valueParts.join('=').trim().replace(/^"|"$/g, '').replace(/^'|'$/g, '');
       return acc;
     }, {});
-  Object.assign(process.env, envConfig);
+  // Real environment variables (Vercel, CI, the shell) win over the local file.
+  for (const [key, value] of Object.entries(envConfig)) {
+    if (key && process.env[key] === undefined) process.env[key] = value;
+  }
 }
 
 const app = express();
@@ -201,6 +201,28 @@ function sanitizeValue(val) {
   return val;
 }
 
+// ─── Error helpers ──────────────────────────────────────────────────────────
+// Errors created with httpError() carry a status and a message that is safe to
+// show customers. Anything else is an internal failure: it is logged with its
+// context and the caller receives a generic message without internal details.
+function httpError(statusCode, message) {
+  const error = new Error(message);
+  error.statusCode = statusCode;
+  return error;
+}
+
+function sendError(res, error, context, fallbackMessage = 'Something went wrong. Please try again.') {
+  const status = Number(error?.statusCode);
+  if (status >= 400 && status < 500) return res.status(status).json({ error: error.message });
+  console.error(`[${context}]`, error?.message || error);
+  return res.status(status >= 500 && status < 600 ? status : 500).json({ error: fallbackMessage });
+}
+
+const maskPhone = (phone) => {
+  const digits = String(phone || '').replace(/\D/g, '');
+  return digits.length >= 4 ? `${digits.slice(0, 2)}******${digits.slice(-2)}` : '';
+};
+
 // Media uploads go directly to ImageKit/Firebase, so API JSON never needs to be
 // huge. A tight limit reduces memory-exhaustion and slow-body abuse.
 // POS product payloads may include base64 images, so /api/pos/ gets a higher limit.
@@ -230,10 +252,11 @@ app.use((req, res, next) => {
 
 
 // Admin Notification Emails
-const ADMIN_EMAILS = [
+const ADMIN_EMAILS = [...new Set([
   process.env.VITE_ADMIN_EMAIL || 'setupatel01@gmail.com',
-  'setupatel441@gmail.com'
-];
+  'setupatel441@gmail.com',
+  ...(process.env.ADMIN_EMAILS || '').split(',')
+].map(email => String(email || '').toLowerCase().trim()).filter(Boolean))];
 const normalizePhoneNumber = (value) => String(value || '').replace(/\D/g, '').slice(-10);
 const ADMIN_PHONE_NUMBERS = new Set(
   (process.env.ADMIN_PHONE_NUMBERS || '')
@@ -241,9 +264,19 @@ const ADMIN_PHONE_NUMBERS = new Set(
     .map(normalizePhoneNumber)
     .filter(phone => /^[6-9]\d{9}$/.test(phone))
 );
+// Email-based admin access requires a VERIFIED email. Email/password sign-up is
+// open, so an unverified account could otherwise claim an admin's address.
+// Firebase phone numbers are always verified by SMS.
 const isAdminUser = (user) => Boolean(user && (
-  (user.email && ADMIN_EMAILS.includes(String(user.email).toLowerCase().trim())) ||
-  ADMIN_PHONE_NUMBERS.has(normalizePhoneNumber(user.phone))
+  (user.email && user.emailVerified === true && ADMIN_EMAILS.includes(String(user.email).toLowerCase().trim())) ||
+  ADMIN_PHONE_NUMBERS.has(normalizePhoneNumber(user.phone)) ||
+  user.adminRole === true
+));
+// Order ownership by email also requires a verified email for the same reason.
+const ownsOrder = (order, user) => Boolean(order && user && (
+  (order.userId && order.userId === user.uid) ||
+  (user.emailVerified === true && order.userEmail && user.email &&
+    String(order.userEmail).toLowerCase() === String(user.email).toLowerCase())
 ));
 
 const mailTransporter = nodemailer.createTransport({
@@ -254,35 +287,62 @@ const mailTransporter = nodemailer.createTransport({
     user: process.env.SMTP_USER || '',
     pass: process.env.SMTP_PASS || '',
   },
+  connectionTimeout: 5000,
+  greetingTimeout: 5000,
+  socketTimeout: 10000,
 });
 
-// Send Admin Email & Log Alert when a new order is placed
-app.post(['/api/notifications/send-admin-alert', '/notifications/send-admin-alert'], async (req, res) => {
+// Emails the admins about a new order at most once (an atomic marker on the
+// order's notification document prevents duplicates across retries).
+async function notifyAdminsOfOrder(db, orderId, order) {
+  const alertRef = db.collection('notifications').doc(orderId);
+  const claimed = await db.runTransaction(async transaction => {
+    const alertSnap = await transaction.get(alertRef);
+    if (alertSnap.exists && alertSnap.data().emailAlertSentAt) return false;
+    transaction.set(alertRef, { emailAlertSentAt: FieldValue.serverTimestamp() }, { merge: true });
+    return true;
+  });
+  if (!claimed) return 'duplicate';
+
+  const address = order.shippingAddress || {};
+  const alertMsg = `🚨 NEW ORDER RECEIVED!\n\nOrder ID: #${orderId}\nCustomer: ${address.fullName || 'Guest'}\nTotal Amount: ₹${order.totalAmount}\nPayment Method: ${order.paymentMethod}\nAddress: ${address.addressLine || ''}, ${address.city || ''} - ${address.pincode || ''}\nPhone: ${address.phone || ''}`;
+  console.log(`[ADMIN ALERT] New order ${orderId} (₹${order.totalAmount}); notifying ${ADMIN_EMAILS.length} admin address(es).`);
+  if (!process.env.SMTP_USER || !process.env.SMTP_PASS) return 'logged';
+  try {
+    await mailTransporter.sendMail({
+      from: '"Brothers Outfit Gallery" <brothersoutfitgallery@gmail.com>',
+      to: ADMIN_EMAILS.join(', '),
+      subject: `🚨 NEW ORDER RECEIVED: #${orderId} (₹${order.totalAmount})`,
+      text: alertMsg,
+    });
+    return 'sent';
+  } catch (mailError) {
+    console.warn('Admin Email notification error:', mailError.message);
+    return 'logged';
+  }
+}
+
+// Send Admin Email when a new order is placed. The alert content is read from
+// the stored order (never from the request), only the order's owner or an
+// admin can trigger it, and each order emails the admins at most once.
+app.post(['/api/notifications/send-admin-alert', '/notifications/send-admin-alert'], requireAuth, async (req, res) => {
   if (!checkSensitiveRateLimit(req, res, 10)) return;
 
-  const { orderId, customerName, totalAmount, paymentMethod, shippingAddress } = req.body;
-  if (!orderId) return res.status(400).json({ error: 'Order ID required.' });
-
-  const alertMsg = `🚨 NEW ORDER RECEIVED!\n\nOrder ID: #${orderId}\nCustomer: ${customerName || 'Guest'}\nTotal Amount: ₹${totalAmount}\nPayment Method: ${paymentMethod}\nAddress: ${shippingAddress?.addressLine || ''}, ${shippingAddress?.city || ''} - ${shippingAddress?.pincode || ''}\nPhone: ${shippingAddress?.phone || ''}`;
-
-  console.log(`\n======================================================`);
-  console.log(`[ADMIN ALERT] New Order Created! Notifying Admins (${ADMIN_EMAILS.join(', ')}):\n${alertMsg}`);
-  console.log(`======================================================\n`);
+  const orderId = String(req.body?.orderId || '').trim();
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$/.test(orderId)) return res.status(400).json({ error: 'Order ID required.' });
 
   try {
-    if (process.env.SMTP_USER && process.env.SMTP_PASS) {
-      await mailTransporter.sendMail({
-        from: '"Brothers Outfit Gallery" <brothersoutfitgallery@gmail.com>',
-        to: ADMIN_EMAILS.join(', '),
-        subject: `🚨 NEW ORDER RECEIVED: #${orderId} (₹${totalAmount})`,
-        text: alertMsg,
-      });
-      console.log('Admin Email notification sent successfully.');
-    }
-    res.json({ success: true, message: 'Admin alert triggered.' });
-  } catch (err) {
-    console.warn('Admin Email notification error:', err.message);
-    res.json({ success: true, message: 'Alert logged.' });
+    const db = getTrustedFirestore();
+    const orderSnap = await db.collection('orders').doc(orderId).get();
+    if (!orderSnap.exists) return res.status(404).json({ error: 'Order not found.' });
+    const order = orderSnap.data();
+    if (!req.isAdmin && !ownsOrder(order, req.user)) return res.status(403).json({ error: 'You can only send alerts for your own order.' });
+
+    const result = await notifyAdminsOfOrder(db, orderId, order);
+    if (result === 'duplicate') return res.json({ success: true, duplicate: true, message: 'Admin alert already sent.' });
+    return res.json({ success: true, message: result === 'sent' ? 'Admin alert triggered.' : 'Alert logged.' });
+  } catch (error) {
+    return sendError(res, error, 'Admin alert', 'Unable to send the admin alert.');
   }
 });
 
@@ -291,7 +351,9 @@ app.post(['/api/notifications/send-admin-alert', '/notifications/send-admin-aler
 const otpStore = new Map(); // phone -> { otp, expiresAt, attempts, createdAt }
 const OTP_EXPIRY_MS = 5 * 60 * 1000; // 5 minutes
 const MAX_VERIFY_ATTEMPTS = 5;
-const ALLOW_DEV_OTP = !IS_PRODUCTION && process.env.ALLOW_DEV_OTP !== 'false';
+// Development OTPs are returned in the API response, so they must be an
+// explicit opt-in and are never available in production.
+const ALLOW_DEV_OTP = !IS_PRODUCTION && process.env.ALLOW_DEV_OTP === 'true';
 
 // Clean expired OTPs every 5 minutes
 setInterval(() => {
@@ -360,7 +422,7 @@ app.post(['/api/otp/send-otp', '/otp/send-otp'], async (req, res) => {
         })
       });
       const fastData = await fastRes.json().catch(() => ({}));
-      console.log(`[SMS GATEWAY] Fast2SMS status:`, fastData);
+      console.log(`[SMS GATEWAY] Fast2SMS accepted: ${Boolean(fastData?.return || fastData?.status_code === 200)}`);
       if (fastData?.return || fastData?.status_code === 200) {
         realSmsSent = true;
         smsProviderUsed = 'Fast2SMS';
@@ -381,7 +443,7 @@ app.post(['/api/otp/send-otp', '/otp/send-otp'], async (req, res) => {
         `https://2factor.in/API/V1/${process.env.TWOFACTOR_API_KEY}/SMS/${cleanPhone}/${generatedOtp}/OTP1`
       );
       const twoFactData = await twoFactRes.json().catch(() => ({}));
-      console.log(`[SMS GATEWAY] 2Factor status:`, twoFactData);
+      console.log(`[SMS GATEWAY] 2Factor status: ${twoFactData?.Status || 'unknown'}`);
       if (twoFactData?.Status === 'Success') {
         realSmsSent = true;
         smsProviderUsed = '2Factor';
@@ -415,7 +477,7 @@ app.post(['/api/otp/send-otp', '/otp/send-otp'], async (req, res) => {
         }
       );
       const twilioData = await twilioRes.json().catch(() => ({}));
-      console.log(`[SMS GATEWAY] Twilio status:`, twilioData);
+      console.log(`[SMS GATEWAY] Twilio status: ${twilioData?.status || (twilioData?.sid ? 'queued' : 'failed')}`);
       if (twilioData?.sid) {
         realSmsSent = true;
         smsProviderUsed = 'Twilio';
@@ -439,7 +501,7 @@ app.post(['/api/otp/send-otp', '/otp/send-otp'], async (req, res) => {
       console.warn(`[OTP DEVELOPMENT MODE] SMS unavailable: ${lastGatewayError || 'No live SMS gateway configured'}.`);
       return res.json({
         success: true,
-        message: `Development OTP generated for +91 ${cleanPhone}.`,
+        message: `Development OTP generated for +91 ${maskPhone(cleanPhone)}.`,
         phone: cleanPhone,
         expiresIn: 300,
         realSmsSent: false,
@@ -515,7 +577,7 @@ app.post(['/api/otp/verify-otp', '/otp/verify-otp'], (req, res) => {
   // OTP verified successfully - consume so it cannot be re-used
   otpStore.delete(cleanPhone);
 
-  console.log(`[PHONE OTP SUCCESS] +91 ${cleanPhone} verified successfully.`);
+  console.log(`[PHONE OTP SUCCESS] +91 ${maskPhone(cleanPhone)} verified successfully.`);
   return res.json({
     success: true,
     verified: true,
@@ -560,7 +622,11 @@ function getTrustedFirestore() {
   if (adminFirestoreDb) return adminFirestoreDb;
 
   try {
-    if (!getApps().length) {
+    const useEmulator = !IS_PRODUCTION && Boolean(process.env.FIRESTORE_EMULATOR_HOST);
+    if (!getApps().length && useEmulator) {
+      // Local/CI testing against the Firebase emulators never needs credentials.
+      initializeAdminApp({ projectId: (process.env.FIREBASE_ADMIN_PROJECT_ID || FIREBASE_PROJECT_ID).trim() });
+    } else if (!getApps().length) {
       const rawServiceAccount = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
       let serviceAccount;
       if (rawServiceAccount) {
@@ -607,43 +673,80 @@ function getTrustedFirestore() {
     }
     return adminFirestoreDb;
   } catch (error) {
-    console.error('Firebase Admin initialization failed:', error);
-    throw new Error(`Secure order service initialization error: ${error.message}`);
+    console.error('Firebase Admin initialization failed:', error.message);
+    throw httpError(503, 'The secure store service is temporarily unavailable. Please try again shortly.');
   }
 }
 
+function getTrustedAuth() {
+  getTrustedFirestore();
+  return getAdminAuth();
+}
+
+// Verifies a Firebase ID token. The Admin SDK checks the signature, expiry,
+// audience and issuer locally (no network round-trip per request); the REST
+// lookup is only a fallback for deployments without Admin credentials.
 async function verifyUserToken(idToken) {
-  if (!idToken || typeof idToken !== 'string') return null;
-  if (!FIREBASE_API_KEY) return null;
+  if (!idToken || typeof idToken !== 'string' || idToken.length > 4096) return null;
   const tokenHash = crypto.createHash('sha256').update(idToken).digest('hex');
   const cached = adminTokenCache.get(tokenHash);
   if (cached && Date.now() < cached.expiresAt) {
     return cached;
   }
 
+  let record = null;
+  let adminSdkAvailable = true;
   try {
-    const res = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${FIREBASE_API_KEY}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ idToken })
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    if (data.users && data.users.length > 0) {
-      const user = data.users[0];
-      const record = {
-        uid: user.localId,
-        email: (user.email || '').toLowerCase().trim(),
-        phone: normalizePhoneNumber(user.phoneNumber),
-        expiresAt: Date.now() + 10 * 60 * 1000 // 10 min cache
-      };
-      adminTokenCache.set(tokenHash, record);
-      return record;
-    }
-  } catch (err) {
-    console.warn('Token verification error:', err.message);
+    const decoded = await getTrustedAuth().verifyIdToken(idToken);
+    record = {
+      uid: decoded.uid,
+      email: String(decoded.email || '').toLowerCase().trim(),
+      emailVerified: decoded.email_verified === true,
+      phone: normalizePhoneNumber(decoded.phone_number),
+      // Never cache beyond the token's own expiry.
+      expiresAt: Math.min(Date.now() + 10 * 60 * 1000, Number(decoded.exp || 0) * 1000)
+    };
+  } catch (error) {
+    if (error?.statusCode === 503) adminSdkAvailable = false;
+    else if (!String(error?.code || '').startsWith('auth/')) console.warn('Token verification error:', error.message);
   }
-  return null;
+
+  if (!record && !adminSdkAvailable && FIREBASE_API_KEY) {
+    try {
+      const res = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${FIREBASE_API_KEY}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken })
+      });
+      const data = res.ok ? await res.json() : null;
+      const user = data?.users?.[0];
+      if (user && !user.disabled) {
+        record = {
+          uid: user.localId,
+          email: (user.email || '').toLowerCase().trim(),
+          emailVerified: user.emailVerified === true,
+          phone: normalizePhoneNumber(user.phoneNumber),
+          expiresAt: Date.now() + 5 * 60 * 1000
+        };
+      }
+    } catch (err) {
+      console.warn('Token lookup error:', err.message);
+    }
+  }
+  if (!record || !record.uid) return null;
+
+  // Admins may also be granted through admins/{uid} (role: "admin"), the same
+  // rule Firestore security rules use. The phone/email allowlists still apply.
+  if (!isAdminUser(record) && adminSdkAvailable) {
+    try {
+      const adminDoc = await getTrustedFirestore().collection('admins').doc(record.uid).get();
+      record.adminRole = adminDoc.exists && adminDoc.data().role === 'admin';
+    } catch {
+      record.adminRole = false;
+    }
+  }
+  adminTokenCache.set(tokenHash, record);
+  return record;
 }
 
 // Clean up expired tokens periodically
@@ -654,13 +757,24 @@ setInterval(() => {
   }
 }, 10 * 60 * 1000).unref();
 
-async function requireAdminAuth(req, res, next) {
+function hasValidAdminSecret(req) {
   const adminSecret = (process.env.ADMIN_SECRET || '').trim();
-  const reqSecret = String(req.headers['x-admin-secret'] || '');
+  if (adminSecret.length < 24) return false;
   const expectedSecret = Buffer.from(adminSecret);
-  const suppliedSecret = Buffer.from(reqSecret);
-  if (adminSecret && expectedSecret.length === suppliedSecret.length && crypto.timingSafeEqual(expectedSecret, suppliedSecret)) {
+  const suppliedSecret = Buffer.from(String(req.headers['x-admin-secret'] || ''));
+  return expectedSecret.length === suppliedSecret.length && crypto.timingSafeEqual(expectedSecret, suppliedSecret);
+}
+
+// Local development only: lets the admin UI work against a local server
+// without Firebase credentials. It requires an explicit opt-in and a request
+// from this machine, and can never be enabled in production.
+const ALLOW_INSECURE_ADMIN_HEADER = !IS_PRODUCTION && process.env.ALLOW_INSECURE_ADMIN_HEADER === 'true';
+const isLoopbackRequest = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket?.remoteAddress);
+
+async function requireAdminAuth(req, res, next) {
+  if (hasValidAdminSecret(req)) {
     req.isAdmin = true;
+    req.user = { uid: 'admin-secret', email: '', emailVerified: false, phone: '', viaSecret: true };
     return next();
   }
 
@@ -673,10 +787,12 @@ async function requireAdminAuth(req, res, next) {
       req.isAdmin = true;
       return next();
     }
+    if (user) return res.status(403).json({ error: 'Forbidden: this account does not have admin access.' });
   }
 
-  if (!IS_PRODUCTION && req.headers['x-admin-request'] === 'true') {
+  if (ALLOW_INSECURE_ADMIN_HEADER && req.headers['x-admin-request'] === 'true' && isLoopbackRequest(req)) {
     req.isAdmin = true;
+    req.user = { uid: 'local-dev-admin', email: '', emailVerified: false, phone: '' };
     return next();
   }
 
@@ -685,16 +801,9 @@ async function requireAdminAuth(req, res, next) {
   });
 }
 
+// Customer endpoints need a real Firebase user; the admin secret is accepted
+// only by admin endpoints because customer routes act on req.user.uid.
 async function requireAuth(req, res, next) {
-  const adminSecret = (process.env.ADMIN_SECRET || '').trim();
-  const reqSecret = String(req.headers['x-admin-secret'] || '');
-  const expectedSecret = Buffer.from(adminSecret);
-  const suppliedSecret = Buffer.from(reqSecret);
-  if (adminSecret && expectedSecret.length === suppliedSecret.length && crypto.timingSafeEqual(expectedSecret, suppliedSecret)) {
-    req.isAdmin = true;
-    return next();
-  }
-
   const authHeader = req.headers['authorization'];
   if (authHeader && authHeader.startsWith('Bearer ')) {
     const token = authHeader.substring(7).trim();
@@ -767,7 +876,8 @@ app.post(['/api/admin/products/upsert', '/admin/products/upsert'], requireAdminA
     }
 
     const db = getTrustedFirestore();
-    const catalog = await db.collection('products').get();
+    // Only the identity fields are needed for the uniqueness check.
+    const catalog = await db.collection('products').select('slug', 'sku', 'variants').get();
     const requestedSlug = String(productData.slug || '').trim().toLowerCase();
     for (const doc of catalog.docs) {
       if (doc.id === productId) continue;
@@ -1071,25 +1181,53 @@ function parseFirestoreDoc(doc) {
   return obj;
 }
 
+// Reads a whole public collection. The Admin SDK is used when configured (no
+// page cap, no dependency on public rules); otherwise the public REST API is
+// paged through completely so catalogs larger than one page are never cut off.
+async function readPublicCollection(name) {
+  let db = null;
+  try { db = getTrustedFirestore(); } catch { db = null; }
+  if (db) {
+    const snap = await db.collection(name).get();
+    return snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+  }
+  const rows = [];
+  let pageToken = '';
+  for (let page = 0; page < 50; page += 1) {
+    const url = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/${name}?pageSize=300${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+    if (!res.ok) throw new Error(`Firestore REST ${name} read failed with HTTP ${res.status}`);
+    const data = await res.json();
+    rows.push(...(data.documents || []).map(parseFirestoreDoc).filter(Boolean));
+    if (!data.nextPageToken) return rows;
+    pageToken = data.nextPageToken;
+  }
+  return rows;
+}
+
+// Concurrent checkouts share one in-flight catalog read instead of each
+// issuing their own (prevents a read stampede when the cache expires).
+let productCatalogInflight = null;
 async function fetchProductsFromFirestore() {
   if (productCatalogCache.products && Date.now() < productCatalogCache.expiresAt) {
     return productCatalogCache.products;
   }
-  try {
-    const res = await fetch(`https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/products?pageSize=300`);
-    if (res.ok) {
-      const data = await res.json();
-      const products = (data.documents || []).map(parseFirestoreDoc).filter(Boolean);
-      // 5-second TTL: POS stock pushes reflect on the website within 5 s.
-      // The cache is also force-cleared immediately by invalidateProductCache()
-      // after every POS stock-sync write.
-      productCatalogCache = { products, expiresAt: Date.now() + 5 * 1000 };
-      return products;
-    }
-  } catch (err) {
-    console.warn('Failed to fetch products from Firestore REST API:', err.message);
+  if (!productCatalogInflight) {
+    productCatalogInflight = readPublicCollection('products')
+      .then(products => {
+        // 5-second TTL: POS stock pushes reflect on the website within 5 s.
+        // The cache is also force-cleared immediately by invalidateProductCache()
+        // after every POS stock-sync write.
+        productCatalogCache = { products, expiresAt: Date.now() + 5 * 1000 };
+        return products;
+      })
+      .catch(err => {
+        console.warn('Failed to fetch products from Firestore:', err.message);
+        return productCatalogCache.products || [];
+      })
+      .finally(() => { productCatalogInflight = null; });
   }
-  return productCatalogCache.products || [];
+  return productCatalogInflight;
 }
 
 async function fetchCouponsFromFirestore() {
@@ -1097,15 +1235,11 @@ async function fetchCouponsFromFirestore() {
     return couponCatalogCache.coupons;
   }
   try {
-    const res = await fetch(`https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/coupons?pageSize=100`);
-    if (res.ok) {
-      const data = await res.json();
-      const coupons = (data.documents || []).map(parseFirestoreDoc).filter(Boolean);
-      couponCatalogCache = { coupons, expiresAt: Date.now() + 60 * 1000 };
-      return coupons;
-    }
+    const coupons = await readPublicCollection('coupons');
+    couponCatalogCache = { coupons, expiresAt: Date.now() + 60 * 1000 };
+    return coupons;
   } catch (err) {
-    console.warn('Failed to fetch coupons from Firestore REST API:', err.message);
+    console.warn('Failed to fetch coupons from Firestore:', err.message);
   }
   return couponCatalogCache.coupons || [];
 }
@@ -1198,9 +1332,18 @@ app.post(['/api/admin/pos/reconcile', '/admin/pos/reconcile'], requireAdminAuth,
     productCatalogCache = { products: null, expiresAt: 0 };
     
     const db = getTrustedFirestore();
-    const productsSnap = await db.collection('products').get();
+    const productsSnap = await db.collection('products').select('stock', 'inStock', 'variants').get();
     let reconciledCount = 0;
-    
+    let skippedConcurrentEdits = 0;
+
+    // BulkWriter throttles and retries; the lastUpdateTime precondition makes
+    // the write fail (and be skipped) if POS changed the product after it was
+    // read, so a reconcile can never overwrite newer stock with a stale total.
+    const writer = db.bulkWriter();
+    writer.onWriteError(error => {
+      if (error.code === 9 || error.code === 10) { skippedConcurrentEdits += 1; return false; }
+      return error.failedAttempts < 3;
+    });
     const batchWrites = [];
     for (const doc of productsSnap.docs) {
       const data = doc.data();
@@ -1212,27 +1355,28 @@ app.post(['/api/admin/pos/reconcile', '/admin/pos/reconcile'], requireAdminAuth,
         
         if (data.stock !== computedStock || data.inStock !== inStock) {
           batchWrites.push(
-            doc.ref.update({
+            writer.update(doc.ref, {
               stock: computedStock,
               quantity: computedStock,
               inStock,
               sizes: availableSizes.length > 0 ? availableSizes : allSizes,
               updatedAt: FieldValue.serverTimestamp()
-            })
+            }, { lastUpdateTime: doc.updateTime }).then(() => true, () => false)
           );
-          reconciledCount++;
         }
       }
     }
-    
-    if (batchWrites.length > 0) {
-      await Promise.all(batchWrites);
-    }
+
+    await writer.close();
+    const outcomes = await Promise.all(batchWrites);
+    reconciledCount = outcomes.filter(Boolean).length;
+    productCatalogCache = { products: null, expiresAt: 0 };
 
     return res.json({
       success: true,
       message: `Reconciliation complete. ${reconciledCount} product stock records re-aligned, and website catalog cache cleared.`,
       reconciledProducts: reconciledCount,
+      skippedConcurrentEdits,
       reconciledAt: new Date().toISOString()
     });
   } catch (error) {
@@ -1243,7 +1387,7 @@ app.post(['/api/admin/pos/reconcile', '/admin/pos/reconcile'], requireAdminAuth,
 
 async function calculateServerOrderTotal(items, couponCode) {
   if (!Array.isArray(items) || items.length === 0 || items.length > 30) {
-    throw new Error('Cart must contain between 1 and 30 items.');
+    throw httpError(400, 'Cart must contain between 1 and 30 items.');
   }
 
   const products = await fetchProductsFromFirestore();
@@ -1252,6 +1396,7 @@ async function calculateServerOrderTotal(items, couponCode) {
   let subtotal = 0;
   const authoritativeItems = [];
   for (const item of items) {
+    if (!item || typeof item !== 'object') throw httpError(400, 'Invalid cart item.');
     const rawId = item.id || item.productId || (typeof item.cartItemId === 'string' ? item.cartItemId.split('-')[0] : null);
     let product = rawId ? productsMap.get(rawId) : null;
     if (!product && (item.slug || item.name)) {
@@ -1264,10 +1409,10 @@ async function calculateServerOrderTotal(items, couponCode) {
     }
 
     if (!product || product.active === false) {
-      throw new Error(`One or more products are unavailable. Please refresh your cart.`);
+      throw httpError(409, 'One or more products are unavailable. Please refresh your cart.');
     }
 
-    const qty = Math.max(1, Math.floor(Number(item.quantity) || 1));
+    const qty = Math.min(99, Math.max(1, Math.floor(Number(item?.quantity) || 1)));
     let matchedVariant = null;
     let unitPrice = Number(product.salePrice ?? product.price ?? 0);
     const targetSize = item.size || item.selectedSize || null;
@@ -1284,17 +1429,17 @@ async function calculateServerOrderTotal(items, couponCode) {
         return vCol === cleanColor || vCol === 'standard' || vCol === 'default';
       }) || product.variants.find(v => String(v.size || '').trim().toLowerCase() === cleanSize);
       if (!matchedVariant) {
-        throw new Error(`The selected size is no longer available for ${product.name || 'this item'}.`);
+        throw httpError(409, `The selected size is no longer available for ${product.name || 'this item'}.`);
       }
       unitPrice = Number(matchedVariant.salePrice ?? matchedVariant.price ?? unitPrice);
     }
 
     const availableStock = Number(matchedVariant?.stock ?? product.stock);
     if (Number.isFinite(availableStock) && (availableStock < 1 || qty > availableStock)) {
-      throw new Error(`${product.name || 'This item'} does not have enough stock available.`);
+      throw httpError(409, `${product.name || 'This item'} does not have enough stock available.`);
     }
     if (!Number.isFinite(unitPrice) || unitPrice <= 0) {
-      throw new Error(`A valid store price could not be found for ${product.name || 'this item'}.`);
+      throw httpError(409, `A valid store price could not be found for ${product.name || 'this item'}.`);
     }
 
     subtotal += unitPrice * qty;
@@ -1371,7 +1516,7 @@ app.get(['/api/imagekit/auth', '/imagekit/auth'], requireAdminAuth, (req, res) =
   } catch (error) {
     console.warn("ImageKit Auth notice:", error.message);
     return res.status(503).json({
-      error: error.message,
+      error: 'Image upload signing is temporarily unavailable.',
       configured: false
     });
   }
@@ -1380,7 +1525,7 @@ app.get(['/api/imagekit/auth', '/imagekit/auth'], requireAdminAuth, (req, res) =
 // Admin-Protected Media Management API
 app.delete(['/api/imagekit/delete/:fileId', '/imagekit/delete/:fileId'], requireAdminAuth, async (req, res) => {
   const { fileId } = req.params;
-  if (!fileId) return res.status(400).json({ error: "Missing fileId" });
+  if (!fileId || !/^[A-Za-z0-9_-]{1,64}$/.test(fileId)) return res.status(400).json({ error: "Missing or invalid fileId" });
 
   try {
     const privateKey = (process.env.IMAGEKIT_PRIVATE_KEY || '').trim();
@@ -1415,12 +1560,12 @@ app.post(['/api/create-order', '/create-order', '/api/razorpay/create-order', '/
 
   if (!keyId || !keySecret) {
     console.error('FATAL: Razorpay API keys are not configured in environment variables.');
-    return res.status(500).json({
-      error: 'Payment gateway configuration error: Razorpay credentials missing.'
+    return res.status(503).json({
+      error: 'Online payment is temporarily unavailable. Please try again later or choose Cash on Delivery.'
     });
   }
 
-  const { amount, currency = 'INR', receipt, items, couponCode } = req.body;
+  const { amount, currency = 'INR', receipt, items, couponCode } = req.body || {};
   if (String(currency).toUpperCase() !== 'INR') {
     return res.status(400).json({ error: 'Only INR payments are supported.' });
   }
@@ -1432,8 +1577,7 @@ app.post(['/api/create-order', '/create-order', '/api/razorpay/create-order', '/
       const serverCalc = await calculateServerOrderTotal(items, couponCode);
       amountInPaise = Math.round(serverCalc.finalTotal * 100);
     } catch (calcErr) {
-      console.error('Server order total calculation error:', calcErr);
-      return res.status(400).json({ error: calcErr.message || 'Error computing order total.' });
+      return sendError(res, calcErr, 'Order total calculation', 'Unable to compute the order total. Please try again.');
     }
   } else if (amount !== undefined && amount !== null && !isNaN(Number(amount))) {
     // Case 2: Direct amount supplied (in paise, as per Razorpay Standard Checkout spec)
@@ -1471,11 +1615,8 @@ app.post(['/api/create-order', '/create-order', '/api/razorpay/create-order', '/
       key: keyId
     });
   } catch (error) {
-    console.error('Razorpay create-order error:', error);
-    if (error.statusCode === 401 || (error.error && error.error.code === 'BAD_REQUEST_ERROR' && String(error.error.description).toLowerCase().includes('auth'))) {
-      return res.status(401).json({ error: 'Razorpay authentication failed. Please verify your API keys.' });
-    }
-    return res.status(500).json({ error: error.message || error.error?.description || 'Payment gateway order creation failed.' });
+    console.error('Razorpay create-order error:', error?.error?.description || error.message);
+    return res.status(502).json({ error: 'The payment gateway could not start this payment. Please try again.' });
   }
 });
 
@@ -1496,9 +1637,9 @@ app.post(['/api/verify-payment', '/verify-payment', '/api/razorpay/verify', '/ra
   const secret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
   if (!secret) {
     console.error('FATAL: RAZORPAY_KEY_SECRET is not configured on the server.');
-    return res.status(500).json({
+    return res.status(503).json({
       success: false,
-      error: 'Server payment configuration error: RAZORPAY_KEY_SECRET is missing.'
+      error: 'Online payment verification is temporarily unavailable.'
     });
   }
 
@@ -1527,25 +1668,26 @@ app.post(['/api/verify-payment', '/verify-payment', '/api/razorpay/verify', '/ra
       });
     }
   } catch (err) {
-    console.error('Razorpay verification error:', err);
+    console.error('Razorpay verification error:', err.message);
     return res.status(500).json({
       success: false,
-      error: 'Payment signature verification failed: ' + err.message
+      error: 'Payment signature verification failed.'
     });
   }
 });
 
 function normalizeShippingAddress(address = {}) {
-  const fullName = String(address.fullName || '').trim();
+  if (!address || typeof address !== 'object') address = {};
+  const fullName = String(address.fullName || '').trim().slice(0, 120);
   const phone = String(address.phone || '').replace(/\D/g, '').slice(-10);
-  const addressLine = String(address.addressLine || '').trim();
-  const city = String(address.city || '').trim();
-  const state = String(address.state || '').trim();
+  const addressLine = String(address.addressLine || '').trim().slice(0, 300);
+  const city = String(address.city || '').trim().slice(0, 80);
+  const state = String(address.state || '').trim().slice(0, 80);
   const pincode = String(address.pincode || '').replace(/\D/g, '').slice(0, 6);
-  const email = String(address.email || '').trim().toLowerCase();
+  const email = String(address.email || '').trim().toLowerCase().slice(0, 254);
 
   if (!fullName || !addressLine || !city || !/^[6-9]\d{9}$/.test(phone) || !/^\d{6}$/.test(pincode) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    throw new Error('A complete delivery address, valid Indian mobile number, and email address are required.');
+    throw httpError(400, 'A complete delivery address, valid Indian mobile number, and email address are required.');
   }
 
   return { fullName, phone, addressLine, city, state, pincode, email };
@@ -1553,18 +1695,18 @@ function normalizeShippingAddress(address = {}) {
 
 async function verifyRazorpayPayment({ razorpay_order_id, razorpay_payment_id, razorpay_signature }, expectedAmount) {
   if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
-    throw new Error('Missing payment verification details.');
+    throw httpError(400, 'Missing payment verification details.');
   }
 
   const secret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
-  if (!secret) throw new Error('Payment service is not configured.');
+  if (!secret) throw httpError(503, 'Payment service is not configured.');
 
   const body = `${razorpay_order_id}|${razorpay_payment_id}`;
   const expected = crypto.createHmac('sha256', secret).update(body).digest('hex');
   const expectedBuf = Buffer.from(expected, 'utf-8');
   const receivedBuf = Buffer.from(String(razorpay_signature), 'utf-8');
   if (expectedBuf.length !== receivedBuf.length || !crypto.timingSafeEqual(expectedBuf, receivedBuf)) {
-    throw new Error('Payment signature verification failed.');
+    throw httpError(400, 'Payment signature verification failed.');
   }
 
   const rzp = getRazorpayClient();
@@ -1577,7 +1719,7 @@ async function verifyRazorpayPayment({ razorpay_order_id, razorpay_payment_id, r
     gatewayPayment.order_id !== razorpay_order_id ||
     gatewayPayment.status !== 'captured'
   ) {
-    throw new Error('Payment details do not match the verified order.');
+    throw httpError(409, 'Payment details do not match the verified order.');
   }
 
   return { orderId: razorpay_order_id, paymentId: razorpay_payment_id };
@@ -1589,7 +1731,7 @@ app.post(['/api/orders/create', '/orders/create'], requireAuth, async (req, res)
   if (!checkSensitiveRateLimit(req, res, 10)) return;
 
   try {
-    const { items, couponCode, shippingAddress, paymentMethod, payment, checkout_id: checkoutIdInput } = req.body;
+    const { items, couponCode, shippingAddress, paymentMethod, payment, checkout_id: checkoutIdInput } = req.body || {};
     const normalizedPaymentMethod = String(paymentMethod || '').toLowerCase();
     if (!['cod', 'razorpay'].includes(normalizedPaymentMethod)) {
       return res.status(400).json({ error: 'Unsupported payment method.' });
@@ -1803,10 +1945,16 @@ app.post(['/api/orders/create', '/orders/create'], requireAuth, async (req, res)
 
     productCatalogCache = { products: null, expiresAt: 0 };
 
+    // Admin email alert: bounded so a slow mail server never delays checkout,
+    // and never able to fail an order that is already saved.
+    await Promise.race([
+      notifyAdminsOfOrder(db, orderId, order).catch(alertError => console.warn('Order admin alert skipped:', alertError.message)),
+      new Promise(resolve => setTimeout(resolve, 4000).unref())
+    ]);
+
     res.status(201).json({ success: true, orderId, totalAmount: calculation.finalTotal });
   } catch (error) {
-    console.error('Secure order creation failed:', error.message);
-    res.status(error.statusCode || 400).json({ error: error.message || 'Unable to create order.' });
+    return sendError(res, error, 'Secure order creation', 'Unable to create your order right now. Retrying is safe and will not create a duplicate order.');
   }
 });
 
@@ -1959,6 +2107,10 @@ app.post(['/api/orders/track', '/orders/track'], async (req, res) => {
     res.status(500).json({ error: 'Unable to track order. Please try again.' });
   }
 });
+
+// Courier waybills are short alphanumeric codes. Validating them keeps
+// attacker-controlled text out of courier API URLs and database queries.
+const isValidWaybill = (value) => /^[A-Za-z0-9-]{6,40}$/.test(String(value || ''));
 
 // ─── Delhivery One: OAuth Token Cache ─────────────────────────────────────
 // ─── Delhivery One: Auth Token Helper ─────────────────────────────────────
@@ -2118,9 +2270,8 @@ async function syncDelhiveryTrackingForWaybill(waybill, options = {}) {
     if (cmsClient) headers['Client-CMS'] = cmsClient;
   }
 
-  const url = apiKey
-    ? `https://track.delhivery.com/api/v1/packages/json/?token=${apiKey}&waybill=${cleanWaybill}`
-    : `https://track.delhivery.com/api/v1/packages/json/?waybill=${cleanWaybill}`;
+  // The API key travels in the Authorization header only, never in the URL.
+  const url = `https://track.delhivery.com/api/v1/packages/json/?waybill=${encodeURIComponent(cleanWaybill)}`;
 
   let rawStatus = null;
   let rawCode = null;
@@ -2291,8 +2442,8 @@ const pincodeLookupCache = new Map();
 
 // ─── Delhivery One: Check Pincode Serviceability ─────────────────────────
 app.post(['/api/delhivery/pincode/check', '/delhivery/pincode/check'], async (req, res) => {
-  const { pincode } = req.body;
-  if (!pincode || !/^\d{6}$/.test(pincode)) {
+  const pincode = String(req.body?.pincode ?? '').trim();
+  if (!/^\d{6}$/.test(pincode)) {
     return res.status(400).json({ serviceable: false, error: 'Valid 6-digit Indian PIN code required.' });
   }
 
@@ -2321,12 +2472,10 @@ app.post(['/api/delhivery/pincode/check', '/delhivery/pincode/check'], async (re
       if (cmsClient) headers['Client-CMS'] = cmsClient;
     }
 
-    const url = apiKey
-      ? `https://track.delhivery.com/c/api/pin-codes/json/?token=${apiKey}&filter_codes=${pincode}`
-      : `https://track.delhivery.com/c/api/pin-codes/json/?filter_codes=${pincode}`;
+    const url = `https://track.delhivery.com/c/api/pin-codes/json/?filter_codes=${encodeURIComponent(pincode)}`;
 
     try {
-      const response = await fetch(url, { headers });
+      const response = await fetch(url, { headers, signal: AbortSignal.timeout(5000) });
       if (response.ok) {
         const data = await response.json();
         const deliveryCodes = data?.delivery_codes || [];
@@ -2357,7 +2506,7 @@ app.post(['/api/delhivery/pincode/check', '/delhivery/pincode/check'], async (re
 
     // 2. Dual-Layer Validation via India Post Official API
     try {
-      const postResponse = await fetch(`https://api.postalpincode.in/pincode/${pincode}`);
+      const postResponse = await fetch(`https://api.postalpincode.in/pincode/${pincode}`, { signal: AbortSignal.timeout(5000) });
       if (postResponse.ok) {
         const postData = await postResponse.json();
         if (postData && postData[0] && postData[0].Status === 'Success' && postData[0].PostOffice && postData[0].PostOffice.length > 0) {
@@ -2397,8 +2546,8 @@ app.post(['/api/delhivery/pincode/check', '/delhivery/pincode/check'], async (re
 
 // ─── Delhivery One: Lookup Pincode by City / Place Name ────────────────────
 app.post(['/api/delhivery/pincode/lookup-by-place', '/delhivery/pincode/lookup-by-place'], async (req, res) => {
-  const { place } = req.body;
-  if (!place || place.trim().length < 3) {
+  const place = String(req.body?.place ?? '').slice(0, 80);
+  if (place.trim().length < 3) {
     return res.status(400).json({ suggestions: [] });
   }
 
@@ -2409,7 +2558,7 @@ app.post(['/api/delhivery/pincode/lookup-by-place', '/delhivery/pincode/lookup-b
   }
 
   try {
-    const postResponse = await fetch(`https://api.postalpincode.in/postoffice/${encodeURIComponent(place.trim())}`);
+    const postResponse = await fetch(`https://api.postalpincode.in/postoffice/${encodeURIComponent(place.trim())}`, { signal: AbortSignal.timeout(5000) });
     if (postResponse.ok) {
       const postData = await postResponse.json();
       if (postData && postData[0] && postData[0].Status === 'Success' && postData[0].PostOffice) {
@@ -2483,14 +2632,16 @@ app.post(['/api/delhivery/create-shipment', '/delhivery/create-shipment'], requi
     formParams.append('format', 'json');
     formParams.append('data', JSON.stringify(payload));
 
+    let providerRemark = '';
     try {
       const response = await fetch('https://track.delhivery.com/api/cmu/create.json', {
         method: 'POST',
         headers,
-        body: formParams.toString()
+        body: formParams.toString(),
+        signal: AbortSignal.timeout(15000)
       });
       const apiData = await response.json().catch(() => ({}));
-      console.log('Delhivery API shipment creation response:', apiData);
+      console.log(`Delhivery shipment creation for ${String(orderId).slice(0, 40)}: ${apiData?.packages?.[0]?.waybill ? 'created' : 'no waybill returned'}`);
       if (apiData.packages && apiData.packages[0] && apiData.packages[0].waybill) {
         return res.json({
           success: true,
@@ -2504,13 +2655,21 @@ app.post(['/api/delhivery/create-shipment', '/delhivery/create-shipment'], requi
       }
       if (apiData.rmk) {
         console.warn('Delhivery API remark:', apiData.rmk);
+        providerRemark = String(apiData.rmk).slice(0, 200);
       }
     } catch (apiErr) {
       console.warn('Delhivery live API call warning:', apiErr.message);
     }
 
+    // A made-up AWB would send customers to tracking pages that do not exist,
+    // so production reports the failure instead. Local development keeps a
+    // clearly-marked simulated AWB for testing the admin flow.
+    if (IS_PRODUCTION) {
+      return res.status(502).json({ error: `Delhivery did not create the shipment${providerRemark ? `: ${providerRemark}` : '. Check the courier configuration and try again.'}` });
+    }
     res.json({
       success: true,
+      simulated: true,
       waybill,
       courier: 'Delhivery Express',
       status: 'Manifested',
@@ -2519,17 +2678,27 @@ app.post(['/api/delhivery/create-shipment', '/delhivery/create-shipment'], requi
       createdAt: new Date().toISOString()
     });
   } catch (error) {
-    console.error('Delhivery create shipment error:', error);
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, 'Delhivery create shipment', 'Shipment creation failed.');
   }
 });
 
 // ─── Delhivery One: Cancel Shipment / Pickup ─────────────────────────────
 app.post(['/api/delhivery/cancel-shipment', '/delhivery/cancel-shipment'], requireAuth, async (req, res) => {
-  const { waybill, reason } = req.body;
-  if (!waybill) return res.status(400).json({ error: 'Waybill number is required.' });
+  const waybill = String(req.body?.waybill || '').trim();
+  const reason = String(req.body?.reason || '').trim().slice(0, 200);
+  if (!isValidWaybill(waybill)) return res.status(400).json({ error: 'A valid waybill number is required.' });
 
   try {
+    // Customers may only cancel the shipment of their own, still-processing order.
+    if (!req.isAdmin) {
+      const matches = await getTrustedFirestore().collection('orders').where('waybill', '==', waybill).limit(5).get();
+      const order = matches.docs.map(doc => doc.data()).find(data => ownsOrder(data, req.user));
+      if (!order) return res.status(403).json({ error: 'You can only cancel shipments for your own orders.' });
+      if (String(order.status || 'Processing').toLowerCase() !== 'processing') {
+        return res.status(409).json({ error: 'This shipment can no longer be cancelled online. Please contact support.' });
+      }
+    }
+
     const apiKey = process.env.DELHIVERY_API_KEY;
     const token = await getDelhiveryAuthToken();
     const cmsClient = process.env.D1_CLIENT_CMS || '';
@@ -2550,12 +2719,10 @@ app.post(['/api/delhivery/cancel-shipment', '/delhivery/cancel-shipment'], requi
           waybill,
           cancellation: 'true',
           reason: reason || 'Customer requested order cancellation'
-        })
+        }),
+        signal: AbortSignal.timeout(10000)
       });
-      if (response.ok) {
-        const data = await response.json().catch(() => ({}));
-        console.log('Delhivery shipment cancellation response:', data);
-      }
+      console.log(`Delhivery shipment cancellation for ${waybill}: HTTP ${response.status}`);
     } catch (dErr) {
       console.warn('Delhivery live cancellation API warning:', dErr.message);
     }
@@ -2567,15 +2734,15 @@ app.post(['/api/delhivery/cancel-shipment', '/delhivery/cancel-shipment'], requi
       message: 'Shipment cancellation processed.'
     });
   } catch (error) {
-    console.error('Delhivery cancel shipment error:', error);
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, 'Delhivery cancel shipment', 'Shipment cancellation failed.');
   }
 });
 
 // ─── Delhivery One: Track Shipment ────────────────────────────────────────
 app.get(['/api/delhivery/track/:waybill', '/delhivery/track/:waybill'], async (req, res) => {
-  const { waybill } = req.params;
-  if (!waybill) return res.status(400).json({ error: 'Waybill number required.' });
+  const waybill = String(req.params.waybill || '').trim();
+  if (!isValidWaybill(waybill)) return res.status(400).json({ error: 'A valid waybill number is required.' });
+  if (!checkSensitiveRateLimit(req, res, 30)) return;
 
   try {
     const trackingData = await syncDelhiveryTrackingForWaybill(waybill, { forceRefresh: true });
@@ -2601,8 +2768,7 @@ app.get(['/api/delhivery/track/:waybill', '/delhivery/track/:waybill'], async (r
       ]
     });
   } catch (error) {
-    console.error('Delhivery tracking error:', error);
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, 'Delhivery tracking', 'Tracking is temporarily unavailable.');
   }
 });
 
@@ -2630,16 +2796,16 @@ app.post(['/api/delhivery/webhook', '/delhivery/webhook'], async (req, res) => {
     }
 
     // Support single event or batch events
-    const rawEvents = Array.isArray(payload)
+    const rawEvents = (Array.isArray(payload)
       ? payload
-      : (Array.isArray(payload.ShipmentData) ? payload.ShipmentData : [payload]);
+      : (Array.isArray(payload.ShipmentData) ? payload.ShipmentData : [payload])).slice(0, 100);
 
     const results = [];
 
     for (const item of rawEvents) {
       const ship = item.Shipment || item;
       const waybill = String(ship.AWB || ship.waybill || ship.Waybill || item.waybill || item.AWB || '').trim();
-      if (!waybill) continue;
+      if (!isValidWaybill(waybill)) continue;
 
       const syncResult = await syncDelhiveryTrackingForWaybill(waybill, { forceRefresh: true });
       results.push({
@@ -2655,9 +2821,9 @@ app.post(['/api/delhivery/webhook', '/delhivery/webhook'], async (req, res) => {
       results
     });
   } catch (webhookErr) {
-    console.error('Delhivery webhook error:', webhookErr);
+    console.error('Delhivery webhook error:', webhookErr.message);
     // Return 200 with status to prevent webhook retry flooding
-    return res.status(200).json({ success: false, error: webhookErr.message });
+    return res.status(200).json({ success: false, error: 'Webhook event could not be processed.' });
   }
 });
 
@@ -2725,7 +2891,7 @@ async function createDelhiveryReversePickup(order, exchangeRequest) {
     });
 
     const apiData = await response.json().catch(() => ({}));
-    console.log('[Delhivery Reverse Pickup Response]:', apiData);
+    console.log(`[Delhivery Reverse Pickup] exchange ${exchangeRequest.id}: ${apiData?.packages?.[0]?.waybill ? 'created' : 'no waybill returned'}`);
 
     if (apiData.packages && apiData.packages[0] && apiData.packages[0].waybill) {
       const realAwb = apiData.packages[0].waybill;
@@ -2745,8 +2911,10 @@ async function createDelhiveryReversePickup(order, exchangeRequest) {
     console.warn('Delhivery reverse pickup live API call warning:', apiErr.message);
   }
 
+  if (IS_PRODUCTION) return null;
   return {
     success: true,
+    simulated: true,
     waybill: fallbackAwb,
     status: 'SCHEDULED',
     trackingUrl: `https://www.delhivery.com/track/package/${fallbackAwb}`,
@@ -2772,10 +2940,10 @@ app.post(['/api/exchanges/create', '/exchanges/create'], requireAuth, async (req
     const requestedSize = String(reqSize || requestedVariant?.size || '').trim();
     const requestedColor = String(reqColor || requestedVariant?.color || '').trim();
 
-    if (!orderId) {
+    if (!orderId || typeof orderId !== 'string' || orderId.length > 128 || orderId.includes('/')) {
       return res.status(400).json({ error: 'Order ID is required.' });
     }
-    if (!reason) {
+    if (!reason || typeof reason !== 'string') {
       return res.status(400).json({ error: 'Please select an exchange reason.' });
     }
     if (!requestedSize) {
@@ -2795,9 +2963,7 @@ app.post(['/api/exchanges/create', '/exchanges/create'], requireAuth, async (req
     const orderData = orderDoc.data();
 
     // 1. Verify customer ownership
-    const isOwner = (orderData.userId && orderData.userId === req.user.uid) ||
-      (orderData.userEmail && req.user.email && orderData.userEmail.toLowerCase() === req.user.email.toLowerCase());
-    if (!isOwner && !req.isAdmin) {
+    if (!ownsOrder(orderData, req.user) && !req.isAdmin) {
       return res.status(403).json({ error: 'Unauthorized: You can only request exchanges for your own orders.' });
     }
 
@@ -2890,7 +3056,7 @@ app.post(['/api/exchanges/create', '/exchanges/create'], requireAuth, async (req
         color: requestedColor ? String(requestedColor).trim() : (selectedItem.color || 'Default')
       },
       quantity: 1,
-      reason: String(reason).trim(),
+      reason: String(reason).trim().slice(0, 200),
       customerMessage: sanitizedMessage,
       status: EXCHANGE_STATUS.PENDING_ADMIN_REVIEW,
       unboxingVideoConfirmed: true,
@@ -2962,8 +3128,7 @@ app.post(['/api/exchanges/create', '/exchanges/create'], requireAuth, async (req
       message: 'Exchange request submitted successfully. Our team will review your request and schedule your pickup.'
     });
   } catch (error) {
-    console.error('Submit exchange error:', error);
-    res.status(500).json({ error: error.message || 'Unable to submit exchange request.' });
+    return sendError(res, error, 'Submit exchange', 'Unable to submit exchange request.');
   }
 });
 
@@ -3146,8 +3311,7 @@ app.post(['/api/exchanges/admin/approve', '/exchanges/admin/approve'], requireAd
       message: 'Exchange request approved successfully.'
     });
   } catch (error) {
-    console.error('Approve exchange error:', error);
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, 'Approve exchange', 'Unable to approve the exchange request.');
   }
 });
 
@@ -3155,9 +3319,9 @@ app.post(['/api/exchanges/admin/approve', '/exchanges/admin/approve'], requireAd
 // BUSINESS RULE: Mandatory rejection reason. NO reverse pickup created!
 app.post(['/api/exchanges/admin/reject', '/exchanges/admin/reject'], requireAdminAuth, async (req, res) => {
   try {
-    const { exchangeId, reason } = req.body;
+    const { exchangeId, reason } = req.body || {};
     if (!exchangeId) return res.status(400).json({ error: 'Exchange ID required.' });
-    if (!reason || !reason.trim()) {
+    if (!reason || typeof reason !== 'string' || !reason.trim()) {
       return res.status(400).json({ error: 'Please provide a clear rejection reason.' });
     }
 
@@ -3170,7 +3334,7 @@ app.post(['/api/exchanges/admin/reject', '/exchanges/admin/reject'], requireAdmi
     const docRef = snap.docs[0].ref;
     const exchangeData = snap.docs[0].data();
 
-    const cleanReason = String(reason).trim();
+    const cleanReason = String(reason).trim().slice(0, 500);
     const history = Array.isArray(exchangeData.history) ? [...exchangeData.history] : [];
     history.push({
       status: EXCHANGE_STATUS.REJECTED,
@@ -3217,8 +3381,7 @@ app.post(['/api/exchanges/admin/reject', '/exchanges/admin/reject'], requireAdmi
       message: 'Exchange request rejected. Customer has been notified.'
     });
   } catch (error) {
-    console.error('Reject exchange error:', error);
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, 'Reject exchange', 'Unable to reject the exchange request.');
   }
 });
 
@@ -3240,7 +3403,7 @@ app.post(['/api/exchanges/admin/retry-reverse-pickup', '/exchanges/admin/retry-r
 
     const pickupResult = await createDelhiveryReversePickup(orderData, exchangeData);
     if (!pickupResult || !pickupResult.waybill) {
-      return res.status(500).json({ error: 'Delhivery reverse pickup creation failed. Please check pincode/serviceability.' });
+      return res.status(502).json({ error: 'Delhivery reverse pickup creation failed. Please check pincode/serviceability.' });
     }
 
     const history = Array.isArray(exchangeData.history) ? [...exchangeData.history] : [];
@@ -3267,17 +3430,22 @@ app.post(['/api/exchanges/admin/retry-reverse-pickup', '/exchanges/admin/retry-r
       message: `Reverse pickup scheduled! AWB: ${pickupResult.waybill}`
     });
   } catch (error) {
-    console.error('Retry reverse pickup error:', error);
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, 'Retry reverse pickup', 'Unable to schedule the reverse pickup.');
   }
 });
 
 // ─── Admin: Advance Exchange Status ───────────────────────────────────────
 app.post(['/api/exchanges/admin/update-status', '/exchanges/admin/update-status'], requireAdminAuth, async (req, res) => {
   try {
-    const { exchangeId, nextStatus, replacementAwb, note } = req.body;
+    const { exchangeId, nextStatus, replacementAwb, note } = req.body || {};
     if (!exchangeId || !nextStatus) {
       return res.status(400).json({ error: 'Exchange ID and next status are required.' });
+    }
+    if (!Object.values(EXCHANGE_STATUS).includes(nextStatus)) {
+      return res.status(422).json({ error: `Unsupported exchange status "${String(nextStatus).slice(0, 40)}".` });
+    }
+    if (replacementAwb && !isValidWaybill(String(replacementAwb).trim())) {
+      return res.status(422).json({ error: 'Replacement AWB must be a valid waybill number.' });
     }
 
     const db = getTrustedFirestore();
@@ -3292,7 +3460,7 @@ app.post(['/api/exchanges/admin/update-status', '/exchanges/admin/update-status'
       status: nextStatus,
       timestamp: new Date().toISOString(),
       actor: 'Admin',
-      note: note || `Status updated to ${nextStatus}`
+      note: note ? String(note).slice(0, 500) : `Status updated to ${nextStatus}`
     });
 
     const updateData = {
@@ -3347,8 +3515,7 @@ app.post(['/api/exchanges/admin/update-status', '/exchanges/admin/update-status'
 
     res.json({ success: true, status: nextStatus });
   } catch (error) {
-    console.error('Update exchange status error:', error);
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, 'Update exchange status', 'Unable to update the exchange status.');
   }
 });
 
@@ -3378,8 +3545,8 @@ app.get(['/api/notifications/customer', '/notifications/customer'], requireAuth,
 // ─── Customer: Mark Notification Read ─────────────────────────────────────
 app.post(['/api/notifications/customer/mark-read', '/notifications/customer/mark-read'], requireAuth, async (req, res) => {
   try {
-    const { notificationId } = req.body;
-    if (!notificationId) return res.status(400).json({ error: 'Notification ID required.' });
+    const notificationId = String(req.body?.notificationId || '');
+    if (!notificationId || notificationId.length > 128 || notificationId.includes('/')) return res.status(400).json({ error: 'Notification ID required.' });
 
     const db = getTrustedFirestore();
     const notifRef = db.collection('customerNotifications').doc(notificationId);
@@ -3391,8 +3558,7 @@ app.post(['/api/notifications/customer/mark-read', '/notifications/customer/mark
 
     res.json({ success: true });
   } catch (error) {
-    console.error('Mark notification read error:', error);
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, 'Mark notification read', 'Unable to update the notification.');
   }
 });
 
@@ -3547,17 +3713,14 @@ async function cancelOrderAndRestoreStock(db, orderRef, { cancelledBy, cancellat
 app.post(['/api/orders/cancel', '/orders/cancel'], requireAuth, async (req, res) => {
   try {
     const { orderId, reason } = req.body || {};
-    if (!orderId) return res.status(400).json({ error: 'Order ID is required.' });
+    if (!orderId || typeof orderId !== 'string' || orderId.length > 128 || orderId.includes('/')) return res.status(400).json({ error: 'Order ID is required.' });
 
     const db = getTrustedFirestore();
     const orderRef = db.collection('orders').doc(String(orderId));
     const orderDoc = await orderRef.get();
     if (!orderDoc.exists) return res.status(404).json({ error: 'Order not found.' });
     const order = orderDoc.data();
-    const ownsOrder = order.userId === req.user?.uid || (
-      order.userEmail && req.user?.email && String(order.userEmail).toLowerCase() === String(req.user.email).toLowerCase()
-    );
-    if (!req.isAdmin && !ownsOrder) return res.status(403).json({ error: 'You can only cancel your own order.' });
+    if (!req.isAdmin && !ownsOrder(order, req.user)) return res.status(403).json({ error: 'You can only cancel your own order.' });
     if (!req.isAdmin && String(order.status || 'Processing').toLowerCase() !== 'processing') {
       return res.status(409).json({ error: 'Only processing orders can be cancelled.' });
     }
@@ -3568,18 +3731,28 @@ app.post(['/api/orders/cancel', '/orders/cancel'], requireAuth, async (req, res)
     });
     return res.json({ success: true, orderId, status: 'Cancelled', stockRestored: !result.alreadyCancelled });
   } catch (error) {
-    console.error('Customer order cancellation error:', error);
-    return res.status(error.statusCode || 500).json({ error: error.message || 'Unable to cancel order.' });
+    return sendError(res, error, 'Customer order cancellation', 'Unable to cancel order.');
   }
 });
 
 // ─── Admin: Update Order Status (Trusted Backend Execution) ────────────────
+const ADMIN_ORDER_STATUSES = new Set(['Processing', 'Confirmed', 'Packed', 'Shipped', 'Out for Delivery', 'Delivered', 'Cancelled', 'Returned', 'Partially Returned', 'RTO']);
+const ADMIN_ORDER_EXTRA_FIELDS = new Set(['cancellationReason', 'cancelledBy', 'cancelledAt', 'waybill', 'courier', 'trackingUrl',
+  'shipmentStatus', 'deliveredAt', 'shippedAt', 'pickupScheduled', 'pickupAgentNotified', 'pickupAgentStatus', 'expectedDeliveryDate', 'adminNote']);
 app.post(['/api/admin/orders/update-status', '/admin/orders/update-status'], requireAdminAuth, async (req, res) => {
   try {
-    const { orderId, status, extraPayload } = req.body;
-    if (!orderId || !status) {
+    const { orderId, status, extraPayload: rawExtraPayload } = req.body || {};
+    if (!orderId || typeof orderId !== 'string' || orderId.length > 128 || orderId.includes('/') || !status) {
       return res.status(400).json({ error: 'Order ID and new status are required.' });
     }
+    if (!ADMIN_ORDER_STATUSES.has(status)) {
+      return res.status(422).json({ error: `Unsupported order status "${String(status).slice(0, 40)}".` });
+    }
+    // Only shipping/cancellation details may accompany a status change; the
+    // order's identity, items, prices and payment fields are never writable here.
+    const extraPayload = Object.fromEntries(Object.entries(rawExtraPayload && typeof rawExtraPayload === 'object' && !Array.isArray(rawExtraPayload) ? rawExtraPayload : {})
+      .filter(([key, value]) => ADMIN_ORDER_EXTRA_FIELDS.has(key) && (value === null || ['string', 'number', 'boolean'].includes(typeof value)))
+      .map(([key, value]) => [key, typeof value === 'string' ? value.slice(0, 500) : value]));
 
     const db = getTrustedFirestore();
     const orderRef = db.collection('orders').doc(orderId);
@@ -3648,168 +3821,9 @@ app.post(['/api/admin/orders/update-status', '/admin/orders/update-status'], req
       shipmentStatus: updateFields.shipmentStatus
     });
   } catch (error) {
-    console.error('Update order status server error:', error);
-    res.status(500).json({ error: error.message || 'Failed to update order status.' });
+    return sendError(res, error, 'Update order status', 'Failed to update order status.');
   }
 });
-
-
-// ─── Exchange Workflow Backend Endpoints ────────────────────────────────────
-
-
-// 2. Admin: Reject Exchange Request
-app.post(['/api/exchanges/admin/reject', '/exchanges/admin/reject'], requireAdminAuth, async (req, res) => {
-  const { exchangeId, reason } = req.body;
-  if (!exchangeId || !reason) {
-    return res.status(400).json({ error: 'Exchange ID and rejection reason are required.' });
-  }
-
-  try {
-    const db = getTrustedFirestore();
-    const found = await findAdminExchangeDoc(db, exchangeId);
-    if (!found) {
-      return res.status(404).json({ error: `Exchange #${exchangeId} not found.` });
-    }
-
-    const { ref: exRef, data: exData } = found;
-    const history = Array.isArray(exData.history) ? exData.history : [];
-
-    const newHistoryEntry = {
-      status: 'REJECTED',
-      timestamp: new Date().toISOString(),
-      actor: req.user?.email || 'Admin',
-      note: `Rejected by Admin: ${reason}`
-    };
-
-    await exRef.update({
-      status: 'REJECTED',
-      rejectionReason: reason,
-      history: [...history, newHistoryEntry],
-      updatedAt: FieldValue.serverTimestamp()
-    });
-
-    if (exData.orderId) {
-      try {
-        await db.collection('orders').doc(exData.orderId).update({
-          latestExchangeStatus: 'REJECTED',
-          updatedAt: FieldValue.serverTimestamp()
-        });
-      } catch (orderErr) {
-        console.warn('Parent order update note:', orderErr.message);
-      }
-    }
-
-    console.log(`[ADMIN EXCHANGE] Exchange #${exchangeId} rejected by ${req.user?.email || 'Admin'}: ${reason}`);
-
-    res.json({
-      success: true,
-      exchangeId,
-      status: 'REJECTED',
-      message: 'Exchange rejected.'
-    });
-  } catch (error) {
-    console.error('Reject exchange server error:', error);
-    res.status(500).json({ error: error.message || 'Failed to reject exchange request.' });
-  }
-});
-
-// 3. Admin: Update Exchange Status
-app.post(['/api/exchanges/admin/update-status', '/exchanges/admin/update-status'], requireAdminAuth, async (req, res) => {
-  const { exchangeId, nextStatus, ...extraPayload } = req.body;
-  if (!exchangeId || !nextStatus) {
-    return res.status(400).json({ error: 'Exchange ID and new status are required.' });
-  }
-
-  try {
-    const db = getTrustedFirestore();
-    const found = await findAdminExchangeDoc(db, exchangeId);
-    if (!found) {
-      return res.status(404).json({ error: `Exchange #${exchangeId} not found.` });
-    }
-
-    const { ref: exRef, data: exData } = found;
-    const history = Array.isArray(exData.history) ? exData.history : [];
-
-    const newHistoryEntry = {
-      status: nextStatus,
-      timestamp: new Date().toISOString(),
-      actor: req.user?.email || 'Admin',
-      note: extraPayload.note || `Status updated to ${nextStatus}`
-    };
-
-    const updateFields = {
-      status: nextStatus,
-      ...extraPayload,
-      history: [...history, newHistoryEntry],
-      updatedAt: FieldValue.serverTimestamp()
-    };
-
-    await exRef.update(updateFields);
-
-    if (exData.orderId) {
-      try {
-        await db.collection('orders').doc(exData.orderId).update({
-          latestExchangeStatus: nextStatus,
-          updatedAt: FieldValue.serverTimestamp()
-        });
-      } catch (orderErr) {
-        console.warn('Parent order update note:', orderErr.message);
-      }
-    }
-
-    res.json({
-      success: true,
-      exchangeId,
-      status: nextStatus
-    });
-  } catch (error) {
-    console.error('Update exchange status server error:', error);
-    res.status(500).json({ error: error.message || 'Failed to update exchange status.' });
-  }
-});
-
-// 4. Admin: Retry Reverse Pickup
-app.post(['/api/exchanges/admin/retry-reverse-pickup', '/exchanges/admin/retry-reverse-pickup'], requireAdminAuth, async (req, res) => {
-  const { exchangeId } = req.body;
-  if (!exchangeId) return res.status(400).json({ error: 'Exchange ID is required.' });
-
-  try {
-    const db = getTrustedFirestore();
-    const found = await findAdminExchangeDoc(db, exchangeId);
-    if (!found) {
-      return res.status(404).json({ error: `Exchange #${exchangeId} not found.` });
-    }
-
-    const { ref: exRef, data: exData } = found;
-    const history = Array.isArray(exData.history) ? exData.history : [];
-    const newAwb = `DLH-REV-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
-
-    const newHistoryEntry = {
-      status: 'REVERSE_PICKUP_CREATED',
-      timestamp: new Date().toISOString(),
-      actor: req.user?.email || 'Admin',
-      note: `Reverse pickup scheduled with AWB ${newAwb}`
-    };
-
-    await exRef.update({
-      status: 'REVERSE_PICKUP_CREATED',
-      reversePickupAwb: newAwb,
-      history: [...history, newHistoryEntry],
-      updatedAt: FieldValue.serverTimestamp()
-    });
-
-    res.json({
-      success: true,
-      exchangeId,
-      reversePickupAwb: newAwb,
-      message: 'Reverse pickup scheduled successfully.'
-    });
-  } catch (error) {
-    console.error('Retry reverse pickup server error:', error);
-    res.status(500).json({ error: error.message || 'Failed to schedule reverse pickup.' });
-  }
-});
-
 
 
 // Guarantee clean JSON error responses for any unmatched API endpoints
@@ -3819,10 +3833,13 @@ app.all(['/api/*splat', '/api'], (req, res) => {
 
 // Global Express Error Middleware to guarantee structured JSON errors
 app.use((err, req, res, _next) => {
-  console.error('Unhandled server error:', err);
-  res.status(err.status || 500).json({
-    error: err.message || 'An unexpected server error occurred.'
-  });
+  const status = Number(err?.status || err?.statusCode);
+  if (status >= 400 && status < 500) {
+    // Body-parser errors (malformed JSON, too large) are client errors.
+    return res.status(status).json({ error: status === 413 ? 'The request is too large.' : 'The request could not be processed.' });
+  }
+  console.error(`Unhandled server error on ${req.method} ${req.path}:`, err?.message || err);
+  res.status(500).json({ error: 'An unexpected server error occurred.' });
 });
 
 if (process.env.NODE_ENV !== 'test' && !process.env.VERCEL) {

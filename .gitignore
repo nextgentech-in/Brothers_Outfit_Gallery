@@ -32,3 +32,6 @@ dist-ssr
 # Local POS specification files
 MR_MUNIM_FULL_AUTOMATION_SPEC.txt
 
+
+# Private database backups (contain customer data) — never commit
+backups/

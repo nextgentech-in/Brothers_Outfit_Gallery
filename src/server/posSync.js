@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { Timestamp } from 'firebase-admin/firestore';
 
 const MAX_PRODUCT_BATCH = 25;
 const MAX_STOCK_BATCH = 100;
@@ -17,6 +18,20 @@ export class PosSyncError extends Error {
     this.details = details;
   }
 }
+
+// Reads many documents by reference in chunks (falls back to single reads for
+// simple test doubles that do not implement getAll).
+async function getAllDocs(db, refs) {
+  if (refs.length === 0) return [];
+  if (typeof db.getAll !== 'function') return Promise.all(refs.map(ref => ref.get()));
+  const out = [];
+  for (let i = 0; i < refs.length; i += 300) out.push(...await db.getAll(...refs.slice(i, i + 300)));
+  return out;
+}
+
+// Restricts a full-collection read to the fields actually used, cutting the
+// bytes transferred (and memory) for large catalogs.
+const withFields = (query, ...fields) => (typeof query.select === 'function' ? query.select(...fields) : query);
 
 export const normalizeKey = (value) => String(value || '').trim().replace(/\s+/g, ' ').toLowerCase();
 export const stableHash = (value) => crypto.createHash('sha256').update(String(value)).digest('hex');
@@ -533,8 +548,12 @@ function apiHandler(handler) {
       await handler(req, res, correlationId);
     } catch (error) {
       const status = error instanceof PosSyncError ? error.status : 500;
-      const safeMessage = status === 500 ? (error.message ? `POS synchronization error: ${error.message}` : 'Unexpected POS synchronization failure.') : error.message;
-      console.error('[POS Sync]', { correlationId, endpoint: req.path, status, code: error.code || 'unexpected_error', message: error.message, stack: error.stack });
+      // Unexpected failures return a generic message; the correlation ID links
+      // the response to the full error in the server log.
+      const safeMessage = status === 500 ? 'Unexpected POS synchronization failure. Retry with the same request; quote the correlation_id if it persists.' : error.message;
+      const log = { correlationId, endpoint: req.path, status, code: error.code || 'unexpected_error', message: error.message };
+      if (status >= 500) console.error('[POS Sync]', { ...log, stack: error.stack });
+      else console.warn('[POS Sync]', log);
       res.status(status).json({ success: false, error: safeMessage, code: error.code || 'unexpected_error', correlation_id: correlationId, ...(error.details ? { details: error.details } : {}) });
     }
   };
@@ -577,7 +596,7 @@ async function findProductRef(db, webProductId, itemSku = '') {
   }
 
   // 6. Deep scan catalog as fallback (for products with un-indexed variant SKUs or item codes)
-  const allProds = await db.collection('products').get();
+  const allProds = await withFields(db.collection('products'), 'webProductId', 'sku', 'variants').get();
   for (const doc of allProds.docs) {
     const data = doc.data();
     if (normId && normalizeKey(data.webProductId) === normId) return doc.ref;
@@ -1140,20 +1159,20 @@ export function registerPosSyncRoutes(app, { getDb, FieldValue, invalidateProduc
     const afterMs = cursor?.afterMs ?? (since?.getTime() ?? 0);
     const afterId = cursor?.afterId ?? '';
 
-    // Fetch website-source movements and already-consumed movement IDs in parallel
-    const [movementsSnap, consumedSnap] = await Promise.all([
-      db.collection('stockMovements').where('source', '==', 'website').get(),
-      db.collection('posConsumedMovements').get()
-    ]);
-    const consumedIds = new Set(consumedSnap.docs.map(d => d.id));
-
-    const eligible = movementsSnap.docs
+    // Only movements at or after the cursor are read (indexed on source +
+    // createdAt), and consumed markers are looked up for just those IDs, so a
+    // poll no longer reads the entire movement and consumed-marker history.
+    let movementsQuery = db.collection('stockMovements').where('source', '==', 'website');
+    if (afterMs > 0) movementsQuery = movementsQuery.where('createdAt', '>=', Timestamp.fromMillis(afterMs));
+    const movementsSnap = await movementsQuery.get();
+    const candidates = movementsSnap.docs
       .map(doc => ({ id: doc.id, movement: doc.data(), timeMs: timestampMillis(doc.data().createdAt) }))
-      .filter(record =>
-        !consumedIds.has(record.id) &&
-        record.timeMs <= upperMs &&
-        compareTuple(record, { afterMs, afterId })
-      )
+      .filter(record => record.timeMs <= upperMs && compareTuple(record, { afterMs, afterId }));
+    const consumedSnaps = await getAllDocs(db, candidates.map(record => db.collection('posConsumedMovements').doc(record.id)));
+    const consumedIds = new Set(consumedSnaps.filter(snap => snap.exists).map(snap => snap.id));
+
+    const eligible = candidates
+      .filter(record => !consumedIds.has(record.id))
       .sort((a, b) => a.timeMs - b.timeMs || a.id.localeCompare(b.id));
 
     const page = eligible.slice(0, limit);
