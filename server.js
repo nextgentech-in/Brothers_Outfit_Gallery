@@ -24,6 +24,7 @@ import { registerReservationRoutes } from './src/server/reservationRoutes.js';
 import { registerDelhiveryLabelRoutes } from './src/server/delhiveryLabels.js';
 import { applyStockAction, linesFingerprint, reservationIdFor } from './src/server/stockReservation.js';
 import { isProductWebsiteVisible } from './src/utils/productUtils.js';
+import { createFirebaseTokenVerifier, isRejectedToken } from './src/server/firebaseToken.js';
 
 // Basic .env parsing for local dev without requiring dotenv package
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -687,24 +688,20 @@ function getTrustedFirestore() {
   }
 }
 
-// firebase-admin/auth is loaded on first use, not at startup: it pulls in
-// jwks-rsa, which require()s the ESM-only jose package. Vercel's runtime
-// rejects that require, so a top-level import crashed every API function.
-// If it cannot load, verifyUserToken falls back to the REST token lookup.
-let adminAuthModule = null;
-async function getTrustedAuth() {
+// Firebase ID tokens are verified locally with jose (src/server/firebaseToken.js);
+// the emulator's unsigned tokens still go through the Admin SDK in local tests.
+const FIREBASE_AUTH_PROJECT_ID = (process.env.FIREBASE_ADMIN_PROJECT_ID || FIREBASE_PROJECT_ID || '').trim();
+const USE_AUTH_EMULATOR = !IS_PRODUCTION && Boolean(process.env.FIREBASE_AUTH_EMULATOR_HOST);
+const verifyGoogleSignedToken = createFirebaseTokenVerifier({ projectId: FIREBASE_AUTH_PROJECT_ID });
+async function verifyFirebaseIdToken(idToken) {
+  if (!USE_AUTH_EMULATOR) return verifyGoogleSignedToken(idToken);
   getTrustedFirestore();
-  adminAuthModule ??= import('firebase-admin/auth').catch(error => {
-    adminAuthModule = null;
-    throw error;
-  });
-  const { getAuth } = await adminAuthModule;
-  return getAuth();
+  const { getAuth } = await import('firebase-admin/auth');
+  return getAuth().verifyIdToken(idToken);
 }
 
-// Verifies a Firebase ID token. The Admin SDK checks the signature, expiry,
-// audience and issuer locally (no network round-trip per request); the REST
-// lookup is only a fallback for deployments without Admin credentials.
+// Verifies a Firebase ID token locally; the REST lookup is only a fallback if
+// Google's keys cannot be fetched.
 async function verifyUserToken(idToken) {
   if (!idToken || typeof idToken !== 'string' || idToken.length > 4096) return null;
   const tokenHash = crypto.createHash('sha256').update(idToken).digest('hex');
@@ -714,9 +711,10 @@ async function verifyUserToken(idToken) {
   }
 
   let record = null;
-  let adminSdkAvailable = true;
+  const adminSdkAvailable = true;
+  let tokenRejected = false;
   try {
-    const decoded = await (await getTrustedAuth()).verifyIdToken(idToken);
+    const decoded = await verifyFirebaseIdToken(idToken);
     record = {
       uid: decoded.uid,
       email: String(decoded.email || '').toLowerCase().trim(),
@@ -726,9 +724,10 @@ async function verifyUserToken(idToken) {
       expiresAt: Math.min(Date.now() + 10 * 60 * 1000, Number(decoded.exp || 0) * 1000)
     };
   } catch (error) {
-    if (error?.statusCode === 503) adminSdkAvailable = false;
-    else console.warn('Admin SDK token verification failed, falling back to Firebase lookup:', error?.code || error?.message);
+    tokenRejected = isRejectedToken(error);
+    if (!tokenRejected) console.warn('Token verification unavailable, falling back to Firebase lookup:', error?.code || error?.message);
   }
+  if (tokenRejected) return null;
 
   // Fallback: Google's accounts:lookup validates the token server-side with the
   // site's own API key. Used whenever local verification fails, so a
@@ -2705,7 +2704,9 @@ app.post(['/api/delhivery/webhook', '/delhivery/webhook'], async (req, res) => {
 
   const webhookSecret = (process.env.DELHIVERY_WEBHOOK_SECRET || '').trim();
   if (IS_PRODUCTION && !webhookSecret) {
-    return res.status(503).json({ error: 'Webhook authentication is not configured.' });
+    // Unconfigured means no caller can be authenticated: refuse the request
+    // (a client error), rather than reporting a server fault on every call.
+    return res.status(401).json({ error: 'Webhook authentication is not configured.' });
   }
   if (webhookSecret) {
     const supplied = String(req.headers['x-delhivery-webhook-secret'] || '');
