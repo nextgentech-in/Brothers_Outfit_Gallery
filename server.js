@@ -838,8 +838,42 @@ async function requireAuth(req, res, next) {
 
 // Reports only the authenticated caller's role. The phone allowlist remains
 // server-side and is never embedded in the storefront bundle.
-app.get(['/api/auth/admin-status', '/auth/admin-status'], requireAuth, (req, res) => {
-  res.json({ isAdmin: Boolean(req.isAdmin) });
+// Firestore rules cannot read ADMIN_PHONE_NUMBERS, so phone admins get their
+// rules-level access through admins/{uid}. Mirror the server-side allowlist
+// into that record whenever a phone user checks their status: create it for a
+// listed number, and remove a record this sync created once the number is
+// taken off the list. Records granted any other way are never touched.
+const PHONE_ADMIN_GRANT = 'phone-allowlist';
+async function syncPhoneAdminRecord(user, isAdmin) {
+  if (!user?.uid || user.viaSecret) return isAdmin;
+  const listed = ADMIN_PHONE_NUMBERS.has(normalizePhoneNumber(user.phone));
+  const ref = getTrustedFirestore().collection('admins').doc(user.uid);
+  const snap = await ref.get();
+  if (listed) {
+    if (!snap.exists) {
+      await ref.create({ role: 'admin', grantedBy: PHONE_ADMIN_GRANT, grantedAt: FieldValue.serverTimestamp() })
+        .catch(error => { if (error?.code !== 6) throw error; }); // 6 = ALREADY_EXISTS (a parallel request won)
+    }
+    return true;
+  }
+  if (snap.exists && snap.get('grantedBy') === PHONE_ADMIN_GRANT) {
+    await ref.delete();
+    for (const [hash, cached] of adminTokenCache.entries()) if (cached.uid === user.uid) adminTokenCache.delete(hash);
+    return isAdminUser({ ...user, adminRole: false });
+  }
+  return isAdmin;
+}
+
+app.get(['/api/auth/admin-status', '/auth/admin-status'], requireAuth, async (req, res) => {
+  let isAdmin = Boolean(req.isAdmin);
+  if (req.user?.phone) {
+    try {
+      isAdmin = await syncPhoneAdminRecord(req.user, isAdmin);
+    } catch (error) {
+      console.error('Could not sync the phone admin record:', error?.code || error?.message);
+    }
+  }
+  res.json({ isAdmin });
 });
 
 registerReservationRoutes(app, {
