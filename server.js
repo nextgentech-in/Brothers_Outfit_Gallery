@@ -10,7 +10,6 @@ import { fileURLToPath } from 'url';
 import nodemailer from 'nodemailer';
 import { cert, getApps, initializeApp as initializeAdminApp } from 'firebase-admin/app';
 import { FieldValue, getFirestore as getAdminFirestore } from 'firebase-admin/firestore';
-import { getAuth as getAdminAuth } from 'firebase-admin/auth';
 import {
   INTERNAL_STATUS,
   normalizeShipmentStatus,
@@ -688,9 +687,19 @@ function getTrustedFirestore() {
   }
 }
 
-function getTrustedAuth() {
+// firebase-admin/auth is loaded on first use, not at startup: it pulls in
+// jwks-rsa, which require()s the ESM-only jose package. Vercel's runtime
+// rejects that require, so a top-level import crashed every API function.
+// If it cannot load, verifyUserToken falls back to the REST token lookup.
+let adminAuthModule = null;
+async function getTrustedAuth() {
   getTrustedFirestore();
-  return getAdminAuth();
+  adminAuthModule ??= import('firebase-admin/auth').catch(error => {
+    adminAuthModule = null;
+    throw error;
+  });
+  const { getAuth } = await adminAuthModule;
+  return getAuth();
 }
 
 // Verifies a Firebase ID token. The Admin SDK checks the signature, expiry,
@@ -707,7 +716,7 @@ async function verifyUserToken(idToken) {
   let record = null;
   let adminSdkAvailable = true;
   try {
-    const decoded = await getTrustedAuth().verifyIdToken(idToken);
+    const decoded = await (await getTrustedAuth()).verifyIdToken(idToken);
     record = {
       uid: decoded.uid,
       email: String(decoded.email || '').toLowerCase().trim(),
