@@ -1,7 +1,6 @@
-import { collection, doc, setDoc, getDocs, query, orderBy, onSnapshot, updateDoc, serverTimestamp } from 'firebase/firestore';
+import { collection, doc, query, orderBy, onSnapshot, updateDoc } from 'firebase/firestore';
 import { db } from '../firebase/firebaseConfig';
 import { getBackendUrl } from '../utils/apiConfig';
-import { auth } from '../firebase/firebaseConfig';
 
 const NOTIFICATIONS_COLLECTION = 'notifications';
 
@@ -10,44 +9,20 @@ const NOTIFICATIONS_COLLECTION = 'notifications';
  * @param {string} orderId 
  * @param {Object} orderPayload 
  */
-export const createAdminOrderNotification = async (orderId, orderPayload) => {
+export const createAdminOrderNotification = async (orderId) => {
+  // The server records the admin notification when it creates the order; this
+  // only asks it to (re)send the admin email, which it does at most once.
   try {
-    const notifRef = doc(collection(db, NOTIFICATIONS_COLLECTION));
-    await setDoc(notifRef, {
-      id: notifRef.id,
-      type: 'NEW_ORDER',
-      title: '📦 New Order Received!',
-      message: `Order #${orderId.substring(0, 10)} placed by ${orderPayload.shippingAddress?.fullName || 'Customer'} (₹${orderPayload.totalAmount || orderPayload.finalTotal})`,
-      orderId,
-      customerName: orderPayload.shippingAddress?.fullName || 'Customer',
-      totalAmount: orderPayload.totalAmount || orderPayload.finalTotal || 0,
-      paymentMethod: orderPayload.paymentMethod || 'Razorpay',
-      read: false,
-      createdAt: serverTimestamp(),
+    const { auth } = await import('../firebase/firebaseAuth');
+    const token = await auth.currentUser?.getIdToken();
+    if (!token) return;
+    await fetch(`${getBackendUrl()}/api/notifications/send-admin-alert`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ orderId })
     });
-
-    // Send email alert to admin email addresses via server backend
-    try {
-      const backendUrl = getBackendUrl();
-      await fetch(`${backendUrl}/api/notifications/send-admin-alert`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${await auth.currentUser?.getIdToken() || ''}`
-        },
-        body: JSON.stringify({
-          orderId,
-          customerName: orderPayload.shippingAddress?.fullName || 'Customer',
-          totalAmount: orderPayload.totalAmount || orderPayload.finalTotal || 0,
-          paymentMethod: orderPayload.paymentMethod || 'Razorpay',
-          shippingAddress: orderPayload.shippingAddress
-        })
-      });
-    } catch (e) {
-      console.warn('Backend admin alert call warning:', e.message);
-    }
-  } catch (err) {
-    console.error('Error creating order notification:', err);
+  } catch (e) {
+    console.warn('Backend admin alert call warning:', e.message);
   }
 };
 

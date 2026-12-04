@@ -35,3 +35,6 @@ dist-ssr
 
 # Local POS specification files
 
+
+# Private database backups (contain customer data) — never commit
+backups/

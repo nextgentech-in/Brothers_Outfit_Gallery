@@ -10,7 +10,13 @@
     "test:stock-sync": "node --test test/productStockSubscription.test.js",
     "test:api-smoke": "node test/api-safe-smoke.js",
     "test:stress": "node test/stress-and-api-test.js",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test test/*.test.js",
+    "test:emulator": "npx --yes firebase-tools@15 emulators:exec --only firestore,auth --project demo-brothers \"node --test test/*.test.js\"",
+    "backup:db": "node scripts/firestore-backup.mjs backup",
+    "backup:verify": "node scripts/firestore-backup.mjs verify",
+    "backup:restore": "node scripts/firestore-backup.mjs restore",
+    "start": "node server.js"
   },
   "dependencies": {
     "@bwip-js/node": "^4.11.4",
@@ -28,6 +34,7 @@
     "react-router-dom": "^7.18.2"
   },
   "devDependencies": {
+    "@firebase/rules-unit-testing": "^5.0.2",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.4",
     "@vitejs/plugin-react": "^6.1.0",
@@ -40,5 +47,8 @@
     "gaxios": {
       "uuid": "^11.1.1"
     }
+  },
+  "engines": {
+    "node": ">=20.19"
   }
 }
