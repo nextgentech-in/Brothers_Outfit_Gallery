@@ -718,10 +718,14 @@ async function verifyUserToken(idToken) {
     };
   } catch (error) {
     if (error?.statusCode === 503) adminSdkAvailable = false;
-    else if (!String(error?.code || '').startsWith('auth/')) console.warn('Token verification error:', error.message);
+    else console.warn('Admin SDK token verification failed, falling back to Firebase lookup:', error?.code || error?.message);
   }
 
-  if (!record && !adminSdkAvailable && FIREBASE_API_KEY) {
+  // Fallback: Google's accounts:lookup validates the token server-side with the
+  // site's own API key. Used whenever local verification fails, so a
+  // misconfigured Admin key (wrong project, bad clock, key fetch error) can't
+  // lock every user — including phone-number admins — out.
+  if (!record && FIREBASE_API_KEY) {
     try {
       const res = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${FIREBASE_API_KEY}`, {
         method: 'POST',
