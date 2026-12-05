@@ -12,7 +12,7 @@ const FALLBACK_CATEGORIES = [
   'Polo T-Shirts',
   'Jeans',
   'Trousers',
-  'Pajamas',
+  'Pyjama',
   'Jackets',
   'Hoodies',
   'Shorts',

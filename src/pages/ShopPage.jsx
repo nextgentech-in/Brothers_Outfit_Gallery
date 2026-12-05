@@ -9,7 +9,7 @@ import { normalizeToStandardColor } from '../data/colorMaster.js';
 import SEO from '../components/common/SEO';
 import './ShopPage.css';
 
-const CATEGORIES = ['All', 'KURTA', 'KURTA WITH KOTI', 'SHIRTS', 'T-SHIRTS', 'POLO T-SHIRTS', 'JEANS', 'TROUSERS', 'PAJAMAS', 'JACKETS', 'HOODIES', 'SHORTS', 'SLIPPERS', 'WALLETS', 'BELTS', 'SUNGLASSES', 'CAPS', 'UNDERGARMENTS', 'SOCKS', 'PERFUMES', 'ATTAR', 'DEO', 'VEST', 'UNDERWEAR', 'WATCHES'];
+const CATEGORIES = ['All', 'KURTA', 'KURTA WITH KOTI', 'SHIRTS', 'T-SHIRTS', 'POLO T-SHIRTS', 'JEANS', 'TROUSERS', 'PYJAMA', 'JACKETS', 'HOODIES', 'SHORTS', 'SLIPPERS', 'WALLETS', 'BELTS', 'SUNGLASSES', 'CAPS', 'UNDERGARMENTS', 'SOCKS', 'PERFUMES', 'ATTAR', 'DEO', 'VEST', 'UNDERWEAR', 'WATCHES'];
 
 const SUB_CATEGORIES = {
   'KURTA': ['All', 'LAKHNAVI KURTA', 'PRINTED KURTA', 'DAMAN WORK KURTA', 'PLAIN KURTA', 'KACHI WORK KURTA', 'BANDHANI KURTA', 'KOTI KURTA', 'EMBROIDERY KURTA'],
@@ -19,7 +19,7 @@ const SUB_CATEGORIES = {
   'SHIRTS': ['All', 'CASUAL', 'FORMAL', 'PRINTED', 'LINEN', 'DENIM', 'OXFORD', 'MANDARIN COLLAR', 'HALF SLEEVE'],
   'JEANS': ['All', 'SKINNY', 'SLIM FIT', 'REGULAR', 'BAGGY', 'WIDE LEG', 'RIPPED', 'BOOTCUT', 'TAPERED'],
   'TROUSERS': ['All', 'CARGO', 'CHINO', 'JOGGER', 'FORMAL', 'PLEATED', 'STRAIGHT FIT', 'SLIM FIT'],
-  'PAJAMAS': ['All', 'COTTON PAJAMA', 'LOUNGE PAJAMA', 'ALIGARHI PAJAMA', 'CHURIDAR PAJAMA'],
+  'PYJAMA': ['All', 'COTTON PYJAMA', 'LOUNGE PYJAMA', 'ALIGARHI PYJAMA', 'CHURIDAR PYJAMA'],
   'SHORTS': ['All', 'CARGO', 'CHINO', 'DENIM', 'SPORTS', 'CASUAL', 'BERMUDA', 'RUNNING'],
   'JACKETS': ['All', 'BOMBER', 'DENIM', 'PUFFER', 'WINDBREAKER', 'VARSITY', 'LEATHER', 'QUILTED'],
   'HOODIES': ['All', 'PULLOVER', 'ZIP-UP', 'CROPPED', 'OVERSIZED', 'SLEEVELESS', 'GRAPHIC'],
@@ -37,6 +37,9 @@ const SUB_CATEGORIES = {
   'WALLETS': ['All', 'BIFOLD', 'TRIFOLD', 'CARD HOLDER', 'MONEY CLIP'],
   'BELTS': ['All', 'LEATHER', 'CANVAS', 'REVERSIBLE', 'AUTO-LOCK'],
 };
+
+// The store spells it PYJAMA. Older products and links may still say PAJAMA(S) or PYJAMAS.
+const normalizeCategoryName = (value) => String(value || '').replace(/\bp[ay]jamas?\b/gi, 'PYJAMA');
 
 const getSubCategoriesForCat = (cat) => {
   if (!cat || cat.toLowerCase() === 'all') return ['All'];
@@ -106,7 +109,8 @@ export default function ShopPage() {
     const urlSort = searchParams.get('sort');
 
     if (urlCategory) {
-      setCategory(prev => prev !== urlCategory ? urlCategory : prev);
+      const wanted = normalizeCategoryName(urlCategory);
+      setCategory(prev => prev !== wanted ? wanted : prev);
     }
     if (urlSearch) {
       setSearch(prev => prev !== urlSearch ? urlSearch : prev);
@@ -212,8 +216,8 @@ export default function ShopPage() {
         if (catLower === 'polo t-shirts') {
           return pCat === 'polo t-shirts' || pCatId === 'polo t-shirts' || pCat === 'polo' || pCatId === 'polo' || pSub.includes('polo');
         }
-        if (catLower === 'pajamas') {
-          return pCat === 'pajamas' || pCatId === 'pajamas' || pCat === 'pyjamas' || pCatId === 'pyjamas' || pSub.includes('pajama') || pSub.includes('pyjama');
+        if (catLower === 'pyjama') {
+          return [pCat, pCatId].some(c => normalizeCategoryName(c).toLowerCase() === 'pyjama') || normalizeCategoryName(pSub).toLowerCase().includes('pyjama');
         }
         if (catLower === 'undergarments') {
           return pCat === 'undergarments' || pCatId === 'undergarments' || pCat === 'underwear' || pCatId === 'underwear' || pCat === 'vest' || pCatId === 'vest';
@@ -231,8 +235,8 @@ export default function ShopPage() {
     // Sub-Category Filter
     if (subCategory && subCategory !== 'All') {
       result = result.filter(p => {
-        const pSub = (p.subCategory || '').toLowerCase();
-        return pSub === subCategory.toLowerCase();
+        const pSub = normalizeCategoryName(p.subCategory).toLowerCase();
+        return pSub === normalizeCategoryName(subCategory).toLowerCase();
       });
     }
 
@@ -318,7 +322,7 @@ export default function ShopPage() {
   const displayCategories = useMemo(() => {
     const extra = new Set();
     products.forEach(p => {
-      const c = (p.category || p.categoryId || '').trim();
+      const c = normalizeCategoryName(p.category || p.categoryId || '').trim();
       if (c && !CATEGORIES.some(base => base.toLowerCase() === c.toLowerCase())) {
         extra.add(c.toUpperCase());
       }
@@ -331,9 +335,9 @@ export default function ShopPage() {
     const baseSubs = getSubCategoriesForCat(category);
     const extraSubs = new Set(baseSubs);
     products.forEach(p => {
-      const pCat = (p.category || p.categoryId || '').trim().toLowerCase();
+      const pCat = normalizeCategoryName(p.category || p.categoryId || '').trim().toLowerCase();
       if (pCat === category.toLowerCase() && p.subCategory && typeof p.subCategory === 'string') {
-        const sub = p.subCategory.trim().toUpperCase();
+        const sub = normalizeCategoryName(p.subCategory).trim().toUpperCase();
         if (sub && !Array.from(extraSubs).some(s => s.toLowerCase() === sub.toLowerCase())) {
           extraSubs.add(sub);
         }
