@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import { websiteProductIdentity } from './productNumbering.js';
+import { COST_COLLECTION, combineCosts, extractCosts, parseCostRecord } from './productCosts.js';
 import { PRODUCT_DISPLAY_MODE, getMissingWebsitePublishFields } from '../utils/productUtils.js';
 
 const skuPart = value => String(value || '').trim().toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '');
@@ -42,6 +43,20 @@ export function editedProductIdentity(data, oldData, otherProducts) {
 }
 
 export function registerCatalogUpsert(app, { getDb, requireAdminAuth, invalidateCatalog = () => {} }) {
+// The POS keeps purchase rates out of the public product document, so the edit form reads them here.
+app.get(['/api/admin/products/:productId/costs', '/admin/products/:productId/costs'], requireAdminAuth, async (req, res) => {
+  try {
+    const productId = String(req.params.productId || '');
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{5,127}$/.test(productId)) return res.status(422).json({ error: 'Invalid product id.' });
+    const snapshot = await getDb().collection(COST_COLLECTION).doc(productId).get();
+    res.set('Cache-Control', 'no-store');
+    return res.json(parseCostRecord(snapshot.exists ? snapshot.data() : null));
+  } catch (error) {
+    console.error('Failed to read product purchase rates:', error);
+    return res.status(500).json({ error: 'Unable to load purchase rates.' });
+  }
+});
+
 app.post(['/api/admin/products/upsert', '/admin/products/upsert'], requireAdminAuth, async (req, res) => {
   try {
     const productId = String(req.body?.productId || '').trim();
@@ -98,8 +113,10 @@ app.post(['/api/admin/products/upsert', '/admin/products/upsert'], requireAdminA
     }
     const db = getDb();
     const productRef = db.collection('products').doc(productId);
+    const costRef = db.collection(COST_COLLECTION).doc(productId);
     await db.runTransaction(async transaction => {
       const existingProduct = await transaction.get(productRef);
+      const costSnapshot = await transaction.get(costRef);
       if (create && existingProduct.exists) {
         const conflict = new Error('Product ID is already in use.');
         conflict.statusCode = 409;
@@ -322,6 +339,14 @@ app.post(['/api/admin/products/upsert', '/admin/products/upsert'], requireAdminA
       }
       if (create) transaction.set(sequenceRef, { lastNumber: productData.productNumber, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
       transaction.set(productRef, { ...editableData, ...identity, updatedAt: FieldValue.serverTimestamp() }, { merge: !create });
+      // The POS prefers this private record over the product's own fields, so keep it in step
+      // with the rate saved here or a website edit would never reach the POS.
+      const savedCosts = extractCosts(editableData);
+      if (savedCosts.costPrice !== null || savedCosts.variants.length > 0 || costSnapshot.exists) {
+        const costs = combineCosts(costSnapshot.exists ? parseCostRecord(costSnapshot.data()) : null, savedCosts,
+          (editableData.variants || []).map(variant => variant?.sku).filter(Boolean));
+        transaction.set(costRef, { productId, costPrice: costs.costPrice, variants: costs.variants, updatedAt: FieldValue.serverTimestamp() });
+      }
       transaction.set(newSlugRef, { normalizedSlug: newSlug, slug: productData.slug, productId, webProductId: identity.webProductId, updatedAt: FieldValue.serverTimestamp() });
       if (oldSlugRef && oldSlugRef.path !== newSlugRef.path && oldSlugSnap.exists && oldSlugSnap.data().productId === productId) transaction.delete(oldSlugRef);
 

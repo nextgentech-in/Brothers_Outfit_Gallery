@@ -4,6 +4,8 @@ import {
   createProduct,
   updateProduct,
   getAdminProductById,
+  getAdminProductCosts,
+  withPrivateCosts,
   deleteProductImage,
   generateProductId,
   sanitizeSizeGuideForFirestore,
@@ -505,7 +507,12 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
 
   useEffect(() => {
     if (isEdit) {
-      getAdminProductById(id).then(data => {
+      // The POS moves purchase rates to a private record and removes them from the product
+      // document, so read them from the server too (otherwise the Purchase Rate opens empty).
+      Promise.all([
+        getAdminProductById(id),
+        getAdminProductCosts(id).catch(err => { console.warn('Purchase rates unavailable:', err); return null; })
+      ]).then(([product, costs]) => withPrivateCosts(product, costs)).then(data => {
         if (data) {
           let loadedVariants = (data.variants || []).map((v) => {
             // A saved variant rate of 0 means "not set" (old blank saves). Load it empty so the
