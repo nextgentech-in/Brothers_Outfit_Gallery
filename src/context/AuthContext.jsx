@@ -48,9 +48,12 @@ export function AuthProvider({ children }) {
         import.meta.env.VITE_ADMIN_EMAIL,
         'setupatel01@gmail.com',
         'setupatel441@gmail.com'
-      ];
+      ].filter(Boolean).map(email => email.toLowerCase());
 
-      if (effectiveEmail && adminEmails.includes(effectiveEmail)) {
+      // Only a verified sign-in email counts; the server and Firestore rules
+      // apply the same check before allowing any admin action.
+      const emailVerified = Boolean(authUser?.emailVerified ?? auth.currentUser?.emailVerified);
+      if (effectiveEmail && emailVerified && adminEmails.includes(effectiveEmail.toLowerCase())) {
         isAdmin = true;
       }
 
@@ -81,9 +84,16 @@ export function AuthProvider({ children }) {
 
       if (docSnap.exists()) {
         const data = docSnap.data();
-        if (!isAdmin && data.email && adminEmails.includes(data.email)) {
-          isAdmin = true;
+        // A phone sign-in is SMS-verified; use it when the saved number is
+        // missing or incomplete (e.g. just "+"), and store it on the profile.
+        const signInPhone = authUser?.phoneNumber || auth.currentUser?.phoneNumber || '';
+        const savedDigits = String(data.phone || '').replace(/\D/g, '');
+        if (signInPhone && savedDigits.length < 10) {
+          data.phone = signInPhone;
+          setDoc(docRef, { phone: signInPhone }, { merge: true })
+            .catch(e => console.warn('Could not save sign-in phone to profile:', e.message));
         }
+        // The profile document is user-editable, so its email never grants admin.
         setUserProfile({ id: docSnap.id, ...data, isAdmin });
       } else {
         // Auto-create a basic profile for newly authenticated users.

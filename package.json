@@ -7,11 +7,19 @@
     "dev": "concurrently \"node server.js\" \"vite\"",
     "build": "vite build",
     "lint": "oxlint",
-    "test:pos-sync": "node --test test/posSync.test.js",
-    "migrate:pos-sync": "node scripts/backfill-pos-integration.js",
-    "preview": "vite preview"
+    "test:stock-sync": "node --test test/productStockSubscription.test.js",
+    "test:api-smoke": "node test/api-safe-smoke.js",
+    "test:stress": "node test/stress-and-api-test.js",
+    "preview": "vite preview",
+    "test": "node --test test/*.test.js",
+    "test:emulator": "npx --yes firebase-tools@15 emulators:exec --only firestore,auth --project demo-brothers \"node --test test/*.test.js\"",
+    "backup:db": "node scripts/firestore-backup.mjs backup",
+    "backup:verify": "node scripts/firestore-backup.mjs verify",
+    "backup:restore": "node scripts/firestore-backup.mjs restore",
+    "start": "node server.js"
   },
   "dependencies": {
+    "@bwip-js/node": "^4.11.4",
     "@vercel/analytics": "^2.0.1",
     "compression": "^1.8.2",
     "concurrently": "^10.0.5",
@@ -19,6 +27,7 @@
     "express": "^5.2.1",
     "firebase": "^12.19.0",
     "firebase-admin": "^14.5.0",
+    "jose": "^6.2.19",
     "nodemailer": "^10.0.13",
     "razorpay": "^2.9.8",
     "react": "^19.2.8",
@@ -26,6 +35,7 @@
     "react-router-dom": "^7.18.2"
   },
   "devDependencies": {
+    "@firebase/rules-unit-testing": "^5.0.2",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.4",
     "@vitejs/plugin-react": "^6.1.0",
@@ -34,9 +44,13 @@
   },
   "overrides": {
     "@grpc/grpc-js": "^1.14.5",
-    "brace-expansion": "^2.1.7",
+    "brace-expansion": "^5.1.2",
     "gaxios": {
       "uuid": "^11.1.1"
-    }
+    },
+    "rimraf": "^6.1.4"
+  },
+  "engines": {
+    "node": ">=20.19"
   }
 }
