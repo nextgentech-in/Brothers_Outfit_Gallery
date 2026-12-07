@@ -12,8 +12,13 @@ const publicKeys = [
   'VITE_ADMIN_EMAIL'
 ];
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, process.cwd(), 'VITE_');
+  // Fail the build (so the previous deployment stays live) rather than ship a
+  // site that cannot reach Firebase. The key must come from the environment.
+  if (command === 'build' && !env.VITE_FIREBASE_API_KEY) {
+    throw new Error('Missing VITE_FIREBASE_API_KEY. Set it in .env locally and in the Vercel project environment variables.');
+  }
   return {
     envPrefix: [],
     define: Object.fromEntries(publicKeys.map(key => ['import.meta.env.' + key, JSON.stringify(env[key] || '')])),

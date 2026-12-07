@@ -1,8 +1,9 @@
 import { getApp, getApps, initializeApp } from 'firebase/app';
 
 // Firebase web identifiers are intentionally public. Keep the API key in the
-// deployment environment so it can be rotated and domain/API restricted.
-const firebaseApiKey = import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyB7HF5zw63Rt2sxj2BiIGx3AgPZTqoxgvw';
+// deployment environment (never in source) so it can be rotated and
+// domain/API restricted. vite.config.js refuses to build without it.
+const firebaseApiKey = import.meta.env.VITE_FIREBASE_API_KEY;
 
 const rawAuthDomain = import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'brothersoutfitgallary.firebaseapp.com';
 const rawProjectId = import.meta.env.VITE_FIREBASE_PROJECT_ID || 'brothersoutfitgallary';
