@@ -737,7 +737,9 @@ async function verifyUserToken(idToken) {
     try {
       const res = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${FIREBASE_API_KEY}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        // The web key is restricted to the site's HTTP referrers, so this
+        // server-side call has to present the site as its referrer.
+        headers: { 'Content-Type': 'application/json', Referer: 'https://www.brothersoutfitgallery.com/' },
         body: JSON.stringify({ idToken })
       });
       const data = res.ok ? await res.json() : null;
