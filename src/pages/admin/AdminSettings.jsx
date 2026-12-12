@@ -6,21 +6,31 @@ import './AdminSettings.css';
 
 const FALLBACK_CATEGORIES = [
   'Kurta',
+  'Kurta With Koti',
   'Shirts',
   'T-Shirts',
+  'Polo T-Shirts',
   'Jeans',
   'Trousers',
-  'Shorts',
+  'Formal Pant',
+  'Track Pant',
+  'Pyjama',
   'Jackets',
   'Hoodies',
-  'Ethnic Wear',
+  'Shorts',
+  'Slippers',
+  'Wallets',
+  'Belts',
+  'Sunglasses',
+  'Caps',
+  'Undergarments',
+  'Socks',
+  'Perfumes',
+  'Attar',
+  'Deo',
   'Vest',
   'Underwear',
-  'Perfumes',
-  'Accessories',
-  'Watches',
-  'Wallets',
-  'Belts'
+  'Watches'
 ];
 
 export default function AdminSettings() {

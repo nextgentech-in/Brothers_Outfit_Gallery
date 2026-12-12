@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { getProductBySlug, isProductInStock, subscribeToProduct } from '../services/productService';
+import { isProductWebsiteVisible } from '../utils/productUtils';
 import { getStoreSettings, DEFAULT_OFFERS_CONFIG } from '../services/adminService';
 import ProductGallery from '../components/product/ProductGallery';
 import ProductInfo from '../components/product/ProductInfo';
@@ -17,7 +18,8 @@ export default function ProductPage() {
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed?.data)) {
-          return parsed.data.find(p => p.slug === slug || p.id === slug) || null;
+          const hit = parsed.data.find(p => p.slug === slug || p.id === slug) || null;
+          return hit && isProductWebsiteVisible(hit) ? hit : null;
         }
       }
     } catch { }
@@ -77,7 +79,8 @@ export default function ProductPage() {
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed?.data)) {
-          cachedProd = parsed.data.find(p => p.slug === slug || p.id === slug) || null;
+          const hit = parsed.data.find(p => p.slug === slug || p.id === slug) || null;
+          cachedProd = hit && isProductWebsiteVisible(hit) ? hit : null;
         }
       }
     } catch { }
@@ -152,7 +155,7 @@ export default function ProductPage() {
     );
   }
 
-  if (!product || product.active === false || !isProductInStock(product)) {
+  if (!product || !isProductWebsiteVisible(product)) {
     return (
       <div className="product-not-found">
         <SEO title="Product Not Available | Brother’s Outfit Gallery" noindex={true} />

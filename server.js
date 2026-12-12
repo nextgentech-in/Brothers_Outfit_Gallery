@@ -1,3 +1,4 @@
+import { registerCatalogUpsert } from './src/server/catalogUpsert.js';
 import express from 'express';
 import compression from 'compression';
 import cors from 'cors';
@@ -13,17 +14,17 @@ import {
   INTERNAL_STATUS,
   normalizeShipmentStatus,
   canTransitionStatus,
-  calculateTimelineStep,
-  formatDeliveryTimestamp
+  calculateTimelineStep
 } from './src/utils/shipmentStatus.js';
 import {
   EXCHANGE_STATUS,
-  EXCHANGE_REASONS,
-  checkExchangeEligibility,
-  isValidExchangeTransition,
   DEFAULT_EXCHANGE_WINDOW_DAYS
 } from './src/utils/exchangeConstants.js';
-import { registerPosSyncRoutes } from './src/server/posSync.js';
+import { registerReservationRoutes } from './src/server/reservationRoutes.js';
+import { registerDelhiveryLabelRoutes } from './src/server/delhiveryLabels.js';
+import { applyStockAction, linesFingerprint, reservationIdFor } from './src/server/stockReservation.js';
+import { isProductWebsiteVisible } from './src/utils/productUtils.js';
+import { createFirebaseTokenVerifier, isRejectedToken } from './src/server/firebaseToken.js';
 
 // Basic .env parsing for local dev without requiring dotenv package
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -37,7 +38,10 @@ if (fs.existsSync(envPath)) {
       acc[key.trim()] = valueParts.join('=').trim().replace(/^"|"$/g, '').replace(/^'|'$/g, '');
       return acc;
     }, {});
-  Object.assign(process.env, envConfig);
+  // Real environment variables (Vercel, CI, the shell) win over the local file.
+  for (const [key, value] of Object.entries(envConfig)) {
+    if (key && process.env[key] === undefined) process.env[key] = value;
+  }
 }
 
 const app = express();
@@ -61,6 +65,7 @@ app.disable('x-powered-by');
 // 2. Comprehensive Security Headers
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('X-XSS-Protection', '1; mode=block');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -103,7 +108,7 @@ app.use(cors({
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'x-admin-request', 'x-forwarded-for'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
   maxAge: 86400
 }));
 
@@ -201,10 +206,37 @@ function sanitizeValue(val) {
   return val;
 }
 
+// ─── Error helpers ──────────────────────────────────────────────────────────
+// Errors created with httpError() carry a status and a message that is safe to
+// show customers. Anything else is an internal failure: it is logged with its
+// context and the caller receives a generic message without internal details.
+function httpError(statusCode, message) {
+  const error = new Error(message);
+  error.statusCode = statusCode;
+  return error;
+}
+
+function sendError(res, error, context, fallbackMessage = 'Something went wrong. Please try again.') {
+  const status = Number(error?.statusCode);
+  if (status >= 400 && status < 500) return res.status(status).json({ error: error.message });
+  console.error(`[${context}]`, error?.message || error);
+  return res.status(status >= 500 && status < 600 ? status : 500).json({ error: fallbackMessage });
+}
+
+const maskPhone = (phone) => {
+  const digits = String(phone || '').replace(/\D/g, '');
+  return digits.length >= 4 ? `${digits.slice(0, 2)}******${digits.slice(-2)}` : '';
+};
+
 // Media uploads go directly to ImageKit/Firebase, so API JSON never needs to be
 // huge. A tight limit reduces memory-exhaustion and slow-body abuse.
-// POS product payloads may include base64 images, so /api/pos/ gets a higher limit.
-app.use('/api/pos', express.json({ limit: '10mb' }));
+// The external POS connection has been retired. Keep all POS traffic closed so
+// old clients cannot reimport products or alter website stock after catalog reset.
+app.use('/api/pos', (_req, res) => res.status(410).json({
+  success: false,
+  code: 'pos_disconnected',
+  error: 'The POS connection is disabled.'
+}));
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true, limit: '1mb', parameterLimit: 100 }));
 
@@ -230,10 +262,11 @@ app.use((req, res, next) => {
 
 
 // Admin Notification Emails
-const ADMIN_EMAILS = [
+const ADMIN_EMAILS = [...new Set([
   process.env.VITE_ADMIN_EMAIL || 'setupatel01@gmail.com',
-  'setupatel441@gmail.com'
-];
+  'setupatel441@gmail.com',
+  ...(process.env.ADMIN_EMAILS || '').split(',')
+].map(email => String(email || '').toLowerCase().trim()).filter(Boolean))];
 const normalizePhoneNumber = (value) => String(value || '').replace(/\D/g, '').slice(-10);
 const ADMIN_PHONE_NUMBERS = new Set(
   (process.env.ADMIN_PHONE_NUMBERS || '')
@@ -241,9 +274,19 @@ const ADMIN_PHONE_NUMBERS = new Set(
     .map(normalizePhoneNumber)
     .filter(phone => /^[6-9]\d{9}$/.test(phone))
 );
+// Email-based admin access requires a VERIFIED email. Email/password sign-up is
+// open, so an unverified account could otherwise claim an admin's address.
+// Firebase phone numbers are always verified by SMS.
 const isAdminUser = (user) => Boolean(user && (
-  (user.email && ADMIN_EMAILS.includes(String(user.email).toLowerCase().trim())) ||
-  ADMIN_PHONE_NUMBERS.has(normalizePhoneNumber(user.phone))
+  (user.email && user.emailVerified === true && ADMIN_EMAILS.includes(String(user.email).toLowerCase().trim())) ||
+  ADMIN_PHONE_NUMBERS.has(normalizePhoneNumber(user.phone)) ||
+  user.adminRole === true
+));
+// Order ownership by email also requires a verified email for the same reason.
+const ownsOrder = (order, user) => Boolean(order && user && (
+  (order.userId && order.userId === user.uid) ||
+  (user.emailVerified === true && order.userEmail && user.email &&
+    String(order.userEmail).toLowerCase() === String(user.email).toLowerCase())
 ));
 
 const mailTransporter = nodemailer.createTransport({
@@ -254,35 +297,62 @@ const mailTransporter = nodemailer.createTransport({
     user: process.env.SMTP_USER || '',
     pass: process.env.SMTP_PASS || '',
   },
+  connectionTimeout: 5000,
+  greetingTimeout: 5000,
+  socketTimeout: 10000,
 });
 
-// Send Admin Email & Log Alert when a new order is placed
-app.post(['/api/notifications/send-admin-alert', '/notifications/send-admin-alert'], async (req, res) => {
+// Emails the admins about a new order at most once (an atomic marker on the
+// order's notification document prevents duplicates across retries).
+async function notifyAdminsOfOrder(db, orderId, order) {
+  const alertRef = db.collection('notifications').doc(orderId);
+  const claimed = await db.runTransaction(async transaction => {
+    const alertSnap = await transaction.get(alertRef);
+    if (alertSnap.exists && alertSnap.data().emailAlertSentAt) return false;
+    transaction.set(alertRef, { emailAlertSentAt: FieldValue.serverTimestamp() }, { merge: true });
+    return true;
+  });
+  if (!claimed) return 'duplicate';
+
+  const address = order.shippingAddress || {};
+  const alertMsg = `🚨 NEW ORDER RECEIVED!\n\nOrder ID: #${orderId}\nCustomer: ${address.fullName || 'Guest'}\nTotal Amount: ₹${order.totalAmount}\nPayment Method: ${order.paymentMethod}\nAddress: ${address.addressLine || ''}, ${address.city || ''} - ${address.pincode || ''}\nPhone: ${address.phone || ''}`;
+  console.log(`[ADMIN ALERT] New order ${orderId} (₹${order.totalAmount}); notifying ${ADMIN_EMAILS.length} admin address(es).`);
+  if (!process.env.SMTP_USER || !process.env.SMTP_PASS) return 'logged';
+  try {
+    await mailTransporter.sendMail({
+      from: '"Brothers Outfit Gallery" <brothersoutfitgallery@gmail.com>',
+      to: ADMIN_EMAILS.join(', '),
+      subject: `🚨 NEW ORDER RECEIVED: #${orderId} (₹${order.totalAmount})`,
+      text: alertMsg,
+    });
+    return 'sent';
+  } catch (mailError) {
+    console.warn('Admin Email notification error:', mailError.message);
+    return 'logged';
+  }
+}
+
+// Send Admin Email when a new order is placed. The alert content is read from
+// the stored order (never from the request), only the order's owner or an
+// admin can trigger it, and each order emails the admins at most once.
+app.post(['/api/notifications/send-admin-alert', '/notifications/send-admin-alert'], requireAuth, async (req, res) => {
   if (!checkSensitiveRateLimit(req, res, 10)) return;
 
-  const { orderId, customerName, totalAmount, paymentMethod, shippingAddress } = req.body;
-  if (!orderId) return res.status(400).json({ error: 'Order ID required.' });
-
-  const alertMsg = `🚨 NEW ORDER RECEIVED!\n\nOrder ID: #${orderId}\nCustomer: ${customerName || 'Guest'}\nTotal Amount: ₹${totalAmount}\nPayment Method: ${paymentMethod}\nAddress: ${shippingAddress?.addressLine || ''}, ${shippingAddress?.city || ''} - ${shippingAddress?.pincode || ''}\nPhone: ${shippingAddress?.phone || ''}`;
-
-  console.log(`\n======================================================`);
-  console.log(`[ADMIN ALERT] New Order Created! Notifying Admins (${ADMIN_EMAILS.join(', ')}):\n${alertMsg}`);
-  console.log(`======================================================\n`);
+  const orderId = String(req.body?.orderId || '').trim();
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$/.test(orderId)) return res.status(400).json({ error: 'Order ID required.' });
 
   try {
-    if (process.env.SMTP_USER && process.env.SMTP_PASS) {
-      await mailTransporter.sendMail({
-        from: '"Brothers Outfit Gallery" <brothersoutfitgallery@gmail.com>',
-        to: ADMIN_EMAILS.join(', '),
-        subject: `🚨 NEW ORDER RECEIVED: #${orderId} (₹${totalAmount})`,
-        text: alertMsg,
-      });
-      console.log('Admin Email notification sent successfully.');
-    }
-    res.json({ success: true, message: 'Admin alert triggered.' });
-  } catch (err) {
-    console.warn('Admin Email notification error:', err.message);
-    res.json({ success: true, message: 'Alert logged.' });
+    const db = getTrustedFirestore();
+    const orderSnap = await db.collection('orders').doc(orderId).get();
+    if (!orderSnap.exists) return res.status(404).json({ error: 'Order not found.' });
+    const order = orderSnap.data();
+    if (!req.isAdmin && !ownsOrder(order, req.user)) return res.status(403).json({ error: 'You can only send alerts for your own order.' });
+
+    const result = await notifyAdminsOfOrder(db, orderId, order);
+    if (result === 'duplicate') return res.json({ success: true, duplicate: true, message: 'Admin alert already sent.' });
+    return res.json({ success: true, message: result === 'sent' ? 'Admin alert triggered.' : 'Alert logged.' });
+  } catch (error) {
+    return sendError(res, error, 'Admin alert', 'Unable to send the admin alert.');
   }
 });
 
@@ -291,7 +361,9 @@ app.post(['/api/notifications/send-admin-alert', '/notifications/send-admin-aler
 const otpStore = new Map(); // phone -> { otp, expiresAt, attempts, createdAt }
 const OTP_EXPIRY_MS = 5 * 60 * 1000; // 5 minutes
 const MAX_VERIFY_ATTEMPTS = 5;
-const ALLOW_DEV_OTP = !IS_PRODUCTION && process.env.ALLOW_DEV_OTP !== 'false';
+// Development OTPs are returned in the API response, so they must be an
+// explicit opt-in and are never available in production.
+const ALLOW_DEV_OTP = !IS_PRODUCTION && process.env.ALLOW_DEV_OTP === 'true';
 
 // Clean expired OTPs every 5 minutes
 setInterval(() => {
@@ -360,7 +432,7 @@ app.post(['/api/otp/send-otp', '/otp/send-otp'], async (req, res) => {
         })
       });
       const fastData = await fastRes.json().catch(() => ({}));
-      console.log(`[SMS GATEWAY] Fast2SMS status:`, fastData);
+      console.log(`[SMS GATEWAY] Fast2SMS accepted: ${Boolean(fastData?.return || fastData?.status_code === 200)}`);
       if (fastData?.return || fastData?.status_code === 200) {
         realSmsSent = true;
         smsProviderUsed = 'Fast2SMS';
@@ -381,7 +453,7 @@ app.post(['/api/otp/send-otp', '/otp/send-otp'], async (req, res) => {
         `https://2factor.in/API/V1/${process.env.TWOFACTOR_API_KEY}/SMS/${cleanPhone}/${generatedOtp}/OTP1`
       );
       const twoFactData = await twoFactRes.json().catch(() => ({}));
-      console.log(`[SMS GATEWAY] 2Factor status:`, twoFactData);
+      console.log(`[SMS GATEWAY] 2Factor status: ${twoFactData?.Status || 'unknown'}`);
       if (twoFactData?.Status === 'Success') {
         realSmsSent = true;
         smsProviderUsed = '2Factor';
@@ -415,7 +487,7 @@ app.post(['/api/otp/send-otp', '/otp/send-otp'], async (req, res) => {
         }
       );
       const twilioData = await twilioRes.json().catch(() => ({}));
-      console.log(`[SMS GATEWAY] Twilio status:`, twilioData);
+      console.log(`[SMS GATEWAY] Twilio status: ${twilioData?.status || (twilioData?.sid ? 'queued' : 'failed')}`);
       if (twilioData?.sid) {
         realSmsSent = true;
         smsProviderUsed = 'Twilio';
@@ -439,7 +511,7 @@ app.post(['/api/otp/send-otp', '/otp/send-otp'], async (req, res) => {
       console.warn(`[OTP DEVELOPMENT MODE] SMS unavailable: ${lastGatewayError || 'No live SMS gateway configured'}.`);
       return res.json({
         success: true,
-        message: `Development OTP generated for +91 ${cleanPhone}.`,
+        message: `Development OTP generated for +91 ${maskPhone(cleanPhone)}.`,
         phone: cleanPhone,
         expiresIn: 300,
         realSmsSent: false,
@@ -515,7 +587,7 @@ app.post(['/api/otp/verify-otp', '/otp/verify-otp'], (req, res) => {
   // OTP verified successfully - consume so it cannot be re-used
   otpStore.delete(cleanPhone);
 
-  console.log(`[PHONE OTP SUCCESS] +91 ${cleanPhone} verified successfully.`);
+  console.log(`[PHONE OTP SUCCESS] +91 ${maskPhone(cleanPhone)} verified successfully.`);
   return res.json({
     success: true,
     verified: true,
@@ -560,7 +632,11 @@ function getTrustedFirestore() {
   if (adminFirestoreDb) return adminFirestoreDb;
 
   try {
-    if (!getApps().length) {
+    const useEmulator = !IS_PRODUCTION && Boolean(process.env.FIRESTORE_EMULATOR_HOST);
+    if (!getApps().length && useEmulator) {
+      // Local/CI testing against the Firebase emulators never needs credentials.
+      initializeAdminApp({ projectId: (process.env.FIREBASE_ADMIN_PROJECT_ID || FIREBASE_PROJECT_ID).trim() });
+    } else if (!getApps().length) {
       const rawServiceAccount = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
       let serviceAccount;
       if (rawServiceAccount) {
@@ -607,43 +683,94 @@ function getTrustedFirestore() {
     }
     return adminFirestoreDb;
   } catch (error) {
-    console.error('Firebase Admin initialization failed:', error);
-    throw new Error(`Secure order service initialization error: ${error.message}`);
+    console.error('Firebase Admin initialization failed:', error.message);
+    throw httpError(503, 'The secure store service is temporarily unavailable. Please try again shortly.');
   }
 }
 
+// Firebase ID tokens are verified locally with jose (src/server/firebaseToken.js);
+// the emulator's unsigned tokens still go through the Admin SDK in local tests.
+const FIREBASE_AUTH_PROJECT_ID = (process.env.FIREBASE_ADMIN_PROJECT_ID || FIREBASE_PROJECT_ID || '').trim();
+const USE_AUTH_EMULATOR = !IS_PRODUCTION && Boolean(process.env.FIREBASE_AUTH_EMULATOR_HOST);
+const verifyGoogleSignedToken = createFirebaseTokenVerifier({ projectId: FIREBASE_AUTH_PROJECT_ID });
+async function verifyFirebaseIdToken(idToken) {
+  if (!USE_AUTH_EMULATOR) return verifyGoogleSignedToken(idToken);
+  getTrustedFirestore();
+  const { getAuth } = await import('firebase-admin/auth');
+  return getAuth().verifyIdToken(idToken);
+}
+
+// Verifies a Firebase ID token locally; the REST lookup is only a fallback if
+// Google's keys cannot be fetched.
 async function verifyUserToken(idToken) {
-  if (!idToken || typeof idToken !== 'string') return null;
-  if (!FIREBASE_API_KEY) return null;
+  if (!idToken || typeof idToken !== 'string' || idToken.length > 4096) return null;
   const tokenHash = crypto.createHash('sha256').update(idToken).digest('hex');
   const cached = adminTokenCache.get(tokenHash);
   if (cached && Date.now() < cached.expiresAt) {
     return cached;
   }
 
+  let record = null;
+  const adminSdkAvailable = true;
+  let tokenRejected = false;
   try {
-    const res = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${FIREBASE_API_KEY}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ idToken })
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    if (data.users && data.users.length > 0) {
-      const user = data.users[0];
-      const record = {
-        uid: user.localId,
-        email: (user.email || '').toLowerCase().trim(),
-        phone: normalizePhoneNumber(user.phoneNumber),
-        expiresAt: Date.now() + 10 * 60 * 1000 // 10 min cache
-      };
-      adminTokenCache.set(tokenHash, record);
-      return record;
-    }
-  } catch (err) {
-    console.warn('Token verification error:', err.message);
+    const decoded = await verifyFirebaseIdToken(idToken);
+    record = {
+      uid: decoded.uid,
+      email: String(decoded.email || '').toLowerCase().trim(),
+      emailVerified: decoded.email_verified === true,
+      phone: normalizePhoneNumber(decoded.phone_number),
+      // Never cache beyond the token's own expiry.
+      expiresAt: Math.min(Date.now() + 10 * 60 * 1000, Number(decoded.exp || 0) * 1000)
+    };
+  } catch (error) {
+    tokenRejected = isRejectedToken(error);
+    if (!tokenRejected) console.warn('Token verification unavailable, falling back to Firebase lookup:', error?.code || error?.message);
   }
-  return null;
+  if (tokenRejected) return null;
+
+  // Fallback: Google's accounts:lookup validates the token server-side with the
+  // site's own API key. Used whenever local verification fails, so a
+  // misconfigured Admin key (wrong project, bad clock, key fetch error) can't
+  // lock every user — including phone-number admins — out.
+  if (!record && FIREBASE_API_KEY) {
+    try {
+      const res = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${FIREBASE_API_KEY}`, {
+        method: 'POST',
+        // The web key is restricted to the site's HTTP referrers, so this
+        // server-side call has to present the site as its referrer.
+        headers: { 'Content-Type': 'application/json', Referer: 'https://www.brothersoutfitgallery.com/' },
+        body: JSON.stringify({ idToken })
+      });
+      const data = res.ok ? await res.json() : null;
+      const user = data?.users?.[0];
+      if (user && !user.disabled) {
+        record = {
+          uid: user.localId,
+          email: (user.email || '').toLowerCase().trim(),
+          emailVerified: user.emailVerified === true,
+          phone: normalizePhoneNumber(user.phoneNumber),
+          expiresAt: Date.now() + 5 * 60 * 1000
+        };
+      }
+    } catch (err) {
+      console.warn('Token lookup error:', err.message);
+    }
+  }
+  if (!record || !record.uid) return null;
+
+  // Admins may also be granted through admins/{uid} (role: "admin"), the same
+  // rule Firestore security rules use. The phone/email allowlists still apply.
+  if (!isAdminUser(record) && adminSdkAvailable) {
+    try {
+      const adminDoc = await getTrustedFirestore().collection('admins').doc(record.uid).get();
+      record.adminRole = adminDoc.exists && adminDoc.data().role === 'admin';
+    } catch {
+      record.adminRole = false;
+    }
+  }
+  adminTokenCache.set(tokenHash, record);
+  return record;
 }
 
 // Clean up expired tokens periodically
@@ -654,13 +781,24 @@ setInterval(() => {
   }
 }, 10 * 60 * 1000).unref();
 
-async function requireAdminAuth(req, res, next) {
+function hasValidAdminSecret(req) {
   const adminSecret = (process.env.ADMIN_SECRET || '').trim();
-  const reqSecret = String(req.headers['x-admin-secret'] || '');
+  if (adminSecret.length < 24) return false;
   const expectedSecret = Buffer.from(adminSecret);
-  const suppliedSecret = Buffer.from(reqSecret);
-  if (adminSecret && expectedSecret.length === suppliedSecret.length && crypto.timingSafeEqual(expectedSecret, suppliedSecret)) {
+  const suppliedSecret = Buffer.from(String(req.headers['x-admin-secret'] || ''));
+  return expectedSecret.length === suppliedSecret.length && crypto.timingSafeEqual(expectedSecret, suppliedSecret);
+}
+
+// Local development only: lets the admin UI work against a local server
+// without Firebase credentials. It requires an explicit opt-in and a request
+// from this machine, and can never be enabled in production.
+const ALLOW_INSECURE_ADMIN_HEADER = !IS_PRODUCTION && process.env.ALLOW_INSECURE_ADMIN_HEADER === 'true';
+const isLoopbackRequest = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket?.remoteAddress);
+
+async function requireAdminAuth(req, res, next) {
+  if (hasValidAdminSecret(req)) {
     req.isAdmin = true;
+    req.user = { uid: 'admin-secret', email: '', emailVerified: false, phone: '', viaSecret: true };
     return next();
   }
 
@@ -673,11 +811,7 @@ async function requireAdminAuth(req, res, next) {
       req.isAdmin = true;
       return next();
     }
-  }
-
-  if (!IS_PRODUCTION && req.headers['x-admin-request'] === 'true') {
-    req.isAdmin = true;
-    return next();
+    if (user) return res.status(403).json({ error: 'Forbidden: this account does not have admin access.' });
   }
 
   return res.status(401).json({
@@ -685,16 +819,9 @@ async function requireAdminAuth(req, res, next) {
   });
 }
 
+// Customer endpoints need a real Firebase user; the admin secret is accepted
+// only by admin endpoints because customer routes act on req.user.uid.
 async function requireAuth(req, res, next) {
-  const adminSecret = (process.env.ADMIN_SECRET || '').trim();
-  const reqSecret = String(req.headers['x-admin-secret'] || '');
-  const expectedSecret = Buffer.from(adminSecret);
-  const suppliedSecret = Buffer.from(reqSecret);
-  if (adminSecret && expectedSecret.length === suppliedSecret.length && crypto.timingSafeEqual(expectedSecret, suppliedSecret)) {
-    req.isAdmin = true;
-    return next();
-  }
-
   const authHeader = req.headers['authorization'];
   if (authHeader && authHeader.startsWith('Bearer ')) {
     const token = authHeader.substring(7).trim();
@@ -713,16 +840,47 @@ async function requireAuth(req, res, next) {
 
 // Reports only the authenticated caller's role. The phone allowlist remains
 // server-side and is never embedded in the storefront bundle.
-app.get(['/api/auth/admin-status', '/auth/admin-status'], requireAuth, (req, res) => {
-  res.json({ isAdmin: Boolean(req.isAdmin) });
+// Firestore rules cannot read ADMIN_PHONE_NUMBERS, so phone admins get their
+// rules-level access through admins/{uid}. Mirror the server-side allowlist
+// into that record whenever a phone user checks their status: create it for a
+// listed number, and remove a record this sync created once the number is
+// taken off the list. Records granted any other way are never touched.
+const PHONE_ADMIN_GRANT = 'phone-allowlist';
+async function syncPhoneAdminRecord(user, isAdmin) {
+  if (!user?.uid || user.viaSecret) return isAdmin;
+  const listed = ADMIN_PHONE_NUMBERS.has(normalizePhoneNumber(user.phone));
+  const ref = getTrustedFirestore().collection('admins').doc(user.uid);
+  const snap = await ref.get();
+  if (listed) {
+    if (!snap.exists) {
+      await ref.create({ role: 'admin', grantedBy: PHONE_ADMIN_GRANT, grantedAt: FieldValue.serverTimestamp() })
+        .catch(error => { if (error?.code !== 6) throw error; }); // 6 = ALREADY_EXISTS (a parallel request won)
+    }
+    return true;
+  }
+  if (snap.exists && snap.get('grantedBy') === PHONE_ADMIN_GRANT) {
+    await ref.delete();
+    for (const [hash, cached] of adminTokenCache.entries()) if (cached.uid === user.uid) adminTokenCache.delete(hash);
+    return isAdminUser({ ...user, adminRole: false });
+  }
+  return isAdmin;
+}
+
+app.get(['/api/auth/admin-status', '/auth/admin-status'], requireAuth, async (req, res) => {
+  let isAdmin = Boolean(req.isAdmin);
+  if (req.user?.phone) {
+    try {
+      isAdmin = await syncPhoneAdminRecord(req.user, isAdmin);
+    } catch (error) {
+      console.error('Could not sync the phone admin record:', error?.code || error?.message);
+    }
+  }
+  res.json({ isAdmin });
 });
 
-registerPosSyncRoutes(app, {
-  getDb: getTrustedFirestore,
-  FieldValue,
-  invalidateProductCache: () => {
-    productCatalogCache = { products: null, expiresAt: 0 };
-  }
+registerReservationRoutes(app, {
+  getDb: getTrustedFirestore, requireAuth,
+  calculateTotal: calculateServerOrderTotal, rateLimit: checkSensitiveRateLimit
 });
 
 // Admin Store Settings endpoint
@@ -747,193 +905,7 @@ app.post(['/api/admin/settings', '/admin/settings'], requireAdminAuth, async (re
 // Admin catalog writes use the same SKU reservation registry as POS imports.
 // This closes the race where a newly-created website SKU could otherwise be
 // attached to a later POS product before the next legacy backfill.
-app.post(['/api/admin/products/upsert', '/admin/products/upsert'], requireAdminAuth, async (req, res) => {
-  try {
-    const productId = String(req.body?.productId || '').trim();
-    const requestId = String(req.body?.requestId || '').trim();
-    const productData = req.body?.productData;
-    const create = req.body?.create === true;
-    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{5,127}$/.test(productId) || !/^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/.test(requestId) || !productData || typeof productData !== 'object' || Array.isArray(productData)) {
-      return res.status(422).json({ error: 'Valid productId, requestId, and productData values are required.' });
-    }
-    const variants = Array.isArray(productData.variants) ? productData.variants : [];
-    const rawSkus = [productData.sku, ...variants.map(variant => variant?.sku)].map(value => String(value || '').trim()).filter(Boolean);
-    if (!String(productData.sku || '').trim() || variants.some(variant => !String(variant?.sku || '').trim())) {
-      return res.status(422).json({ error: 'The product and every sellable variant must have a SKU.' });
-    }
-    const normalizedSkus = rawSkus.map(value => value.toLowerCase());
-    if (new Set(normalizedSkus).size !== normalizedSkus.length) {
-      return res.status(409).json({ error: 'Product and variant SKUs must be unique.' });
-    }
-
-    const db = getTrustedFirestore();
-    const catalog = await db.collection('products').get();
-    const requestedSlug = String(productData.slug || '').trim().toLowerCase();
-    for (const doc of catalog.docs) {
-      if (doc.id === productId) continue;
-      const existing = doc.data();
-      if (requestedSlug && String(existing.slug || '').trim().toLowerCase() === requestedSlug) {
-        return res.status(409).json({ error: `Slug ${productData.slug} is already assigned to another product.` });
-      }
-      const existingSkus = [existing.sku, ...(Array.isArray(existing.variants) ? existing.variants.map(variant => variant?.sku) : [])]
-        .map(value => String(value || '').trim().toLowerCase()).filter(Boolean);
-      const conflict = normalizedSkus.find(sku => existingSkus.includes(sku));
-      if (conflict) return res.status(409).json({ error: `SKU ${rawSkus[normalizedSkus.indexOf(conflict)]} is already assigned to another product.` });
-    }
-
-    const productRef = db.collection('products').doc(productId);
-    await db.runTransaction(async transaction => {
-      const existingProduct = await transaction.get(productRef);
-      if (create && existingProduct.exists) {
-        const conflict = new Error('Product ID is already in use.');
-        conflict.statusCode = 409;
-        throw conflict;
-      }
-      if (!create && !existingProduct.exists) {
-        const missing = new Error('Product not found.');
-        missing.statusCode = 404;
-        throw missing;
-      }
-      const oldData = existingProduct.exists ? existingProduct.data() : {};
-      const oldSkus = [oldData.sku, ...(Array.isArray(oldData.variants) ? oldData.variants.map(variant => variant?.sku) : [])]
-        .map(value => String(value || '').trim()).filter(Boolean);
-      if (!create) {
-        const oldSet = [...new Set(oldSkus.map(value => value.toLowerCase()))].sort();
-        const newSet = [...new Set(normalizedSkus)].sort();
-        if (JSON.stringify(oldSet) !== JSON.stringify(newSet)) {
-          const identityConflict = new Error('Changing product or variant SKUs is not supported after creation because the POS contract has no product-update feed. Create a new product or perform a coordinated migration.');
-          identityConflict.statusCode = 409;
-          throw identityConflict;
-        }
-      }
-      const allNormalized = [...new Set([...oldSkus, ...rawSkus].map(value => value.toLowerCase()))];
-      const mappingRefs = allNormalized.map(sku => db.collection('productSkuMappings').doc(crypto.createHash('sha256').update(sku).digest('hex')));
-      const mappingSnaps = [];
-      for (const ref of mappingRefs) mappingSnaps.push(await transaction.get(ref));
-      const oldSlug = String(oldData.slug || '').trim().toLowerCase();
-      const newSlug = String(productData.slug || '').trim().toLowerCase();
-      if (!newSlug) {
-        const invalidSlug = new Error('Product slug is required.');
-        invalidSlug.statusCode = 422;
-        throw invalidSlug;
-      }
-      const newSlugRef = db.collection('productSlugMappings').doc(crypto.createHash('sha256').update(newSlug).digest('hex'));
-      const oldSlugRef = oldSlug ? db.collection('productSlugMappings').doc(crypto.createHash('sha256').update(oldSlug).digest('hex')) : null;
-      const newSlugSnap = await transaction.get(newSlugRef);
-      const oldSlugSnap = oldSlugRef && oldSlugRef.path !== newSlugRef.path ? await transaction.get(oldSlugRef) : newSlugSnap;
-      if (newSlugSnap.exists && newSlugSnap.data().productId !== productId) {
-        const slugConflict = new Error(`Slug ${productData.slug} is already reserved by another product.`);
-        slugConflict.statusCode = 409;
-        throw slugConflict;
-      }
-      mappingSnaps.forEach((snapshot, index) => {
-        if (snapshot.exists && snapshot.data().productId !== productId && normalizedSkus.includes(allNormalized[index])) {
-          const conflict = new Error(`SKU ${allNormalized[index]} is already reserved by another product.`);
-          conflict.statusCode = 409;
-          throw conflict;
-        }
-      });
-
-      const { webProductId: _ignoredWebId, integrationOrigin: _ignoredOrigin, integrationCreatedAt: _ignoredIntegrationCreatedAt, createdAt: _ignoredCreatedAt, updatedAt: _ignoredUpdatedAt, ...editableData } = productData;
-      const identity = existingProduct.exists ? {
-        webProductId: oldData.webProductId || productId,
-        integrationOrigin: oldData.integrationOrigin || 'website',
-        integrationCreatedAt: oldData.integrationCreatedAt || oldData.createdAt || FieldValue.serverTimestamp(),
-        createdAt: oldData.createdAt || FieldValue.serverTimestamp()
-      } : {
-        webProductId: productId,
-        integrationOrigin: 'website',
-        integrationCreatedAt: FieldValue.serverTimestamp(),
-        createdAt: FieldValue.serverTimestamp()
-      };
-      if (existingProduct.exists) {
-        const previousVariants = Array.isArray(oldData.variants) ? oldData.variants : [];
-        const nextVariants = Array.isArray(editableData.variants) ? editableData.variants : [];
-        if (previousVariants.length > 0) {
-          const previousBySku = new Map(previousVariants.map(variant => [String(variant.sku || '').trim().toLowerCase(), variant]));
-          nextVariants.forEach((variant, index) => {
-            const previous = previousBySku.get(String(variant.sku || '').trim().toLowerCase());
-            const before = Number(previous?.stock ?? previous?.quantity ?? 0);
-            const after = Number(variant.stock ?? variant.quantity ?? 0);
-            if (!Number.isSafeInteger(after) || after < 0) {
-              const invalid = new Error(`Variant ${variant.sku} has invalid stock.`);
-              invalid.statusCode = 422;
-              throw invalid;
-            }
-            const delta = after - before;
-            if (delta !== 0) {
-              const movementId = `web_${crypto.createHash('sha256').update(`${requestId}|product-edit|${index}|${variant.sku}`).digest('hex')}`;
-              transaction.create(db.collection('stockMovements').doc(movementId), {
-                movementId, productId, webProductId: identity.webProductId, sku: variant.sku,
-                size: variant.size || 'One Size', color: variant.color || editableData.primaryColor || 'Standard',
-                deltaChange: delta, source: 'website', reason: 'admin_adjustment', externalReference: requestId,
-                stockAfter: after, createdAt: FieldValue.serverTimestamp()
-              });
-            }
-          });
-        } else {
-          const before = Number(oldData.stock ?? oldData.quantity ?? 0);
-          const after = Number(editableData.stock ?? editableData.quantity ?? before);
-          const delta = after - before;
-          if (delta !== 0) {
-            const movementId = `web_${crypto.createHash('sha256').update(`${requestId}|product-edit`).digest('hex')}`;
-            transaction.create(db.collection('stockMovements').doc(movementId), {
-              movementId, productId, webProductId: identity.webProductId, sku: editableData.sku || oldData.sku || '',
-              size: 'One Size', color: editableData.primaryColor || oldData.primaryColor || 'Standard',
-              deltaChange: delta, source: 'website', reason: 'admin_adjustment', externalReference: requestId,
-              stockAfter: after, createdAt: FieldValue.serverTimestamp()
-            });
-          }
-        }
-      } else {
-        const nextVariants = Array.isArray(editableData.variants) ? editableData.variants : [];
-        if (nextVariants.length > 0) {
-          nextVariants.forEach((variant, index) => {
-            const initialQty = Number(variant.stock ?? variant.quantity ?? 0);
-            if (initialQty > 0) {
-              const movementId = `web_${crypto.createHash('sha256').update(`${requestId}|product-create|${index}|${variant.sku}`).digest('hex')}`;
-              transaction.create(db.collection('stockMovements').doc(movementId), {
-                movementId, productId, webProductId: identity.webProductId, sku: variant.sku,
-                size: variant.size || 'One Size', color: variant.color || editableData.primaryColor || 'Standard',
-                deltaChange: initialQty, source: 'website', reason: 'product_created', externalReference: requestId,
-                stockAfter: initialQty, createdAt: FieldValue.serverTimestamp()
-              });
-            }
-          });
-        } else {
-          const initialQty = Number(editableData.stock ?? editableData.quantity ?? 0);
-          if (initialQty > 0) {
-            const movementId = `web_${crypto.createHash('sha256').update(`${requestId}|product-create`).digest('hex')}`;
-            transaction.create(db.collection('stockMovements').doc(movementId), {
-              movementId, productId, webProductId: identity.webProductId, sku: editableData.sku || '',
-              size: 'One Size', color: editableData.primaryColor || 'Standard',
-              deltaChange: initialQty, source: 'website', reason: 'product_created', externalReference: requestId,
-              stockAfter: initialQty, createdAt: FieldValue.serverTimestamp()
-            });
-          }
-        }
-      }
-      transaction.set(productRef, { ...editableData, ...identity, updatedAt: FieldValue.serverTimestamp() }, { merge: !create });
-      transaction.set(newSlugRef, { normalizedSlug: newSlug, slug: productData.slug, productId, webProductId: identity.webProductId, updatedAt: FieldValue.serverTimestamp() });
-      if (oldSlugRef && oldSlugRef.path !== newSlugRef.path && oldSlugSnap.exists && oldSlugSnap.data().productId === productId) transaction.delete(oldSlugRef);
-
-      for (let index = 0; index < mappingRefs.length; index += 1) {
-        const sku = allNormalized[index];
-        if (normalizedSkus.includes(sku)) {
-          const displaySku = rawSkus[normalizedSkus.indexOf(sku)];
-          transaction.set(mappingRefs[index], { normalizedSku: sku, sku: displaySku, productId, webProductId: identity.webProductId, updatedAt: FieldValue.serverTimestamp() });
-        } else if (mappingSnaps[index].exists && mappingSnaps[index].data().productId === productId) {
-          transaction.delete(mappingRefs[index]);
-        }
-      }
-    });
-    productCatalogCache = { products: null, expiresAt: 0 };
-    return res.status(create ? 201 : 200).json({ success: true, id: productId });
-  } catch (error) {
-    console.error('Admin product upsert failed:', error.message);
-    return res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : 'Unable to save product.' });
-  }
-});
+registerCatalogUpsert(app, { getDb: getTrustedFirestore, requireAdminAuth, invalidateCatalog: () => { productCatalogCache = { products: null, expiresAt: 0 }; } });
 
 app.post(['/api/admin/inventory/set', '/admin/inventory/set'], requireAdminAuth, async (req, res) => {
   try {
@@ -969,7 +941,7 @@ app.post(['/api/admin/inventory/set', '/admin/inventory/set'], requireAdminAuth,
         const updatedVariants = existingVariants.map((variant, index) => {
           const target = requestedBySku.get(String(variant.sku).trim().toLowerCase());
           const targetStock = Number(target?.stock);
-          if (!Number.isSafeInteger(targetStock) || targetStock < 0) {
+          if (!Number.isSafeInteger(targetStock) || targetStock < Number(variant.reserved ?? 0)) {
             const invalid = new Error(`Variant ${variant.sku} has invalid stock.`);
             invalid.statusCode = 422;
             throw invalid;
@@ -1007,11 +979,13 @@ app.post(['/api/admin/inventory/set', '/admin/inventory/set'], requireAdminAuth,
           quantity: calculatedTotal,
           inStock: calculatedTotal > 0,
           active: calculatedTotal > 0 ? true : product.active,
-          sizes: [...new Set(updatedVariants.filter(variant => variant.stock > 0).map(variant => variant.size).filter(Boolean))],
+          ...(calculatedTotal > 0 ? { isDeleted: false, deletedAt: FieldValue.delete() } : {}),
+          sizes: [...new Set(updatedVariants.filter(variant => variant.stock > Number(variant.reserved ?? 0)).map(variant => variant.size).filter(Boolean))],
           updatedAt: FieldValue.serverTimestamp()
         });
       } else {
         const previousStock = Number(product.stock ?? product.quantity ?? 0);
+        if (requestedTotal < Number(product.reserved ?? 0)) throw Object.assign(new Error('Cannot set stock below reserved checkout quantity.'), { statusCode: 409 });
         const delta = requestedTotal - previousStock;
         if (delta !== 0) {
           const movementId = `web_${crypto.createHash('sha256').update(`${requestId}|product`).digest('hex')}`;
@@ -1030,7 +1004,14 @@ app.post(['/api/admin/inventory/set', '/admin/inventory/set'], requireAdminAuth,
             createdAt: FieldValue.serverTimestamp()
           });
         }
-        transaction.update(productRef, { stock: requestedTotal, quantity: requestedTotal, inStock: requestedTotal > 0, active: requestedTotal > 0 ? true : product.active, updatedAt: FieldValue.serverTimestamp() });
+        transaction.update(productRef, {
+          stock: requestedTotal,
+          quantity: requestedTotal,
+          inStock: requestedTotal > 0,
+          active: requestedTotal > 0 ? true : product.active,
+          ...(requestedTotal > 0 ? { isDeleted: false, deletedAt: FieldValue.delete() } : {}),
+          updatedAt: FieldValue.serverTimestamp()
+        });
       }
     });
     productCatalogCache = { products: null, expiresAt: 0 };
@@ -1071,25 +1052,53 @@ function parseFirestoreDoc(doc) {
   return obj;
 }
 
+// Reads a whole public collection. The Admin SDK is used when configured (no
+// page cap, no dependency on public rules); otherwise the public REST API is
+// paged through completely so catalogs larger than one page are never cut off.
+async function readPublicCollection(name) {
+  let db = null;
+  try { db = getTrustedFirestore(); } catch { db = null; }
+  if (db) {
+    const snap = await db.collection(name).get();
+    return snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+  }
+  const rows = [];
+  let pageToken = '';
+  for (let page = 0; page < 50; page += 1) {
+    const url = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/${name}?pageSize=300${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+    if (!res.ok) throw new Error(`Firestore REST ${name} read failed with HTTP ${res.status}`);
+    const data = await res.json();
+    rows.push(...(data.documents || []).map(parseFirestoreDoc).filter(Boolean));
+    if (!data.nextPageToken) return rows;
+    pageToken = data.nextPageToken;
+  }
+  return rows;
+}
+
+// Concurrent checkouts share one in-flight catalog read instead of each
+// issuing their own (prevents a read stampede when the cache expires).
+let productCatalogInflight = null;
 async function fetchProductsFromFirestore() {
   if (productCatalogCache.products && Date.now() < productCatalogCache.expiresAt) {
     return productCatalogCache.products;
   }
-  try {
-    const res = await fetch(`https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/products?pageSize=300`);
-    if (res.ok) {
-      const data = await res.json();
-      const products = (data.documents || []).map(parseFirestoreDoc).filter(Boolean);
-      // 5-second TTL: POS stock pushes reflect on the website within 5 s.
-      // The cache is also force-cleared immediately by invalidateProductCache()
-      // after every POS stock-sync write.
-      productCatalogCache = { products, expiresAt: Date.now() + 5 * 1000 };
-      return products;
-    }
-  } catch (err) {
-    console.warn('Failed to fetch products from Firestore REST API:', err.message);
+  if (!productCatalogInflight) {
+    productCatalogInflight = readPublicCollection('products')
+      .then(products => {
+        // 5-second TTL: POS stock pushes reflect on the website within 5 s.
+        // The cache is also force-cleared immediately by invalidateProductCache()
+        // after every POS stock-sync write.
+        productCatalogCache = { products, expiresAt: Date.now() + 5 * 1000 };
+        return products;
+      })
+      .catch(err => {
+        console.warn('Failed to fetch products from Firestore:', err.message);
+        return productCatalogCache.products || [];
+      })
+      .finally(() => { productCatalogInflight = null; });
   }
-  return productCatalogCache.products || [];
+  return productCatalogInflight;
 }
 
 async function fetchCouponsFromFirestore() {
@@ -1097,15 +1106,11 @@ async function fetchCouponsFromFirestore() {
     return couponCatalogCache.coupons;
   }
   try {
-    const res = await fetch(`https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/coupons?pageSize=100`);
-    if (res.ok) {
-      const data = await res.json();
-      const coupons = (data.documents || []).map(parseFirestoreDoc).filter(Boolean);
-      couponCatalogCache = { coupons, expiresAt: Date.now() + 60 * 1000 };
-      return coupons;
-    }
+    const coupons = await readPublicCollection('coupons');
+    couponCatalogCache = { coupons, expiresAt: Date.now() + 60 * 1000 };
+    return coupons;
   } catch (err) {
-    console.warn('Failed to fetch coupons from Firestore REST API:', err.message);
+    console.warn('Failed to fetch coupons from Firestore:', err.message);
   }
   return couponCatalogCache.coupons || [];
 }
@@ -1198,9 +1203,18 @@ app.post(['/api/admin/pos/reconcile', '/admin/pos/reconcile'], requireAdminAuth,
     productCatalogCache = { products: null, expiresAt: 0 };
     
     const db = getTrustedFirestore();
-    const productsSnap = await db.collection('products').get();
+    const productsSnap = await db.collection('products').select('stock', 'inStock', 'variants').get();
     let reconciledCount = 0;
-    
+    let skippedConcurrentEdits = 0;
+
+    // BulkWriter throttles and retries; the lastUpdateTime precondition makes
+    // the write fail (and be skipped) if POS changed the product after it was
+    // read, so a reconcile can never overwrite newer stock with a stale total.
+    const writer = db.bulkWriter();
+    writer.onWriteError(error => {
+      if (error.code === 9 || error.code === 10) { skippedConcurrentEdits += 1; return false; }
+      return error.failedAttempts < 3;
+    });
     const batchWrites = [];
     for (const doc of productsSnap.docs) {
       const data = doc.data();
@@ -1212,27 +1226,28 @@ app.post(['/api/admin/pos/reconcile', '/admin/pos/reconcile'], requireAdminAuth,
         
         if (data.stock !== computedStock || data.inStock !== inStock) {
           batchWrites.push(
-            doc.ref.update({
+            writer.update(doc.ref, {
               stock: computedStock,
               quantity: computedStock,
               inStock,
               sizes: availableSizes.length > 0 ? availableSizes : allSizes,
               updatedAt: FieldValue.serverTimestamp()
-            })
+            }, { lastUpdateTime: doc.updateTime }).then(() => true, () => false)
           );
-          reconciledCount++;
         }
       }
     }
-    
-    if (batchWrites.length > 0) {
-      await Promise.all(batchWrites);
-    }
+
+    await writer.close();
+    const outcomes = await Promise.all(batchWrites);
+    reconciledCount = outcomes.filter(Boolean).length;
+    productCatalogCache = { products: null, expiresAt: 0 };
 
     return res.json({
       success: true,
       message: `Reconciliation complete. ${reconciledCount} product stock records re-aligned, and website catalog cache cleared.`,
       reconciledProducts: reconciledCount,
+      skippedConcurrentEdits,
       reconciledAt: new Date().toISOString()
     });
   } catch (error) {
@@ -1241,9 +1256,9 @@ app.post(['/api/admin/pos/reconcile', '/admin/pos/reconcile'], requireAdminAuth,
   }
 });
 
-async function calculateServerOrderTotal(items, couponCode) {
+async function calculateServerOrderTotal(items, couponCode, paymentMethod = 'cod') {
   if (!Array.isArray(items) || items.length === 0 || items.length > 30) {
-    throw new Error('Cart must contain between 1 and 30 items.');
+    throw httpError(400, 'Cart must contain between 1 and 30 items.');
   }
 
   const products = await fetchProductsFromFirestore();
@@ -1252,6 +1267,7 @@ async function calculateServerOrderTotal(items, couponCode) {
   let subtotal = 0;
   const authoritativeItems = [];
   for (const item of items) {
+    if (!item || typeof item !== 'object') throw httpError(400, 'Invalid cart item.');
     const rawId = item.id || item.productId || (typeof item.cartItemId === 'string' ? item.cartItemId.split('-')[0] : null);
     let product = rawId ? productsMap.get(rawId) : null;
     if (!product && (item.slug || item.name)) {
@@ -1263,11 +1279,11 @@ async function calculateServerOrderTotal(items, couponCode) {
       );
     }
 
-    if (!product || product.active === false) {
-      throw new Error(`One or more products are unavailable. Please refresh your cart.`);
+    if (!product || !isProductWebsiteVisible(product)) {
+      throw httpError(409, 'One or more products are unavailable. Please refresh your cart.');
     }
 
-    const qty = Math.max(1, Math.floor(Number(item.quantity) || 1));
+    const qty = Math.min(99, Math.max(1, Math.floor(Number(item?.quantity) || 1)));
     let matchedVariant = null;
     let unitPrice = Number(product.salePrice ?? product.price ?? 0);
     const targetSize = item.size || item.selectedSize || null;
@@ -1284,17 +1300,17 @@ async function calculateServerOrderTotal(items, couponCode) {
         return vCol === cleanColor || vCol === 'standard' || vCol === 'default';
       }) || product.variants.find(v => String(v.size || '').trim().toLowerCase() === cleanSize);
       if (!matchedVariant) {
-        throw new Error(`The selected size is no longer available for ${product.name || 'this item'}.`);
+        throw httpError(409, `The selected size is no longer available for ${product.name || 'this item'}.`);
       }
       unitPrice = Number(matchedVariant.salePrice ?? matchedVariant.price ?? unitPrice);
     }
 
     const availableStock = Number(matchedVariant?.stock ?? product.stock);
     if (Number.isFinite(availableStock) && (availableStock < 1 || qty > availableStock)) {
-      throw new Error(`${product.name || 'This item'} does not have enough stock available.`);
+      throw httpError(409, `${product.name || 'This item'} does not have enough stock available.`);
     }
     if (!Number.isFinite(unitPrice) || unitPrice <= 0) {
-      throw new Error(`A valid store price could not be found for ${product.name || 'this item'}.`);
+      throw httpError(409, `A valid store price could not be found for ${product.name || 'this item'}.`);
     }
 
     subtotal += unitPrice * qty;
@@ -1337,8 +1353,9 @@ async function calculateServerOrderTotal(items, couponCode) {
     }
   }
 
-  // Free shipping for orders >= ₹1000, else ₹70
-  const shippingCost = subtotal >= 1000 ? 0 : 70;
+  // Free shipping on every prepaid (online) order; COD orders get it at >= ₹1000, else ₹70
+  const isPrepaid = String(paymentMethod || '').toLowerCase() === 'razorpay';
+  const shippingCost = isPrepaid || subtotal >= 1000 ? 0 : 70;
   const finalTotal = Math.max(1, subtotal - discount - couponDiscount + shippingCost);
 
   return {
@@ -1371,35 +1388,94 @@ app.get(['/api/imagekit/auth', '/imagekit/auth'], requireAdminAuth, (req, res) =
   } catch (error) {
     console.warn("ImageKit Auth notice:", error.message);
     return res.status(503).json({
-      error: error.message,
+      error: 'Image upload signing is temporarily unavailable.',
       configured: false
     });
+  }
+});
+
+// Check every live website reference before removing a file from ImageKit.
+// Load the live references once and reuse them for every image of a delete.
+async function loadImageReferences(db) {
+  const [products, settings] = await Promise.all([db.collection('products').get(), db.collection('settings').get()]);
+  return [
+    ...products.docs.filter(doc => doc.data().isDeleted !== true && (doc.data().active !== false || doc.data().posEnabled === true)).map(doc => JSON.stringify(doc.data())),
+    ...settings.docs.map(doc => JSON.stringify(doc.data()))
+  ];
+}
+
+async function deleteUnusedImageKitFile(db, fileId, preloadedReferences = null) {
+  if (!/^[a-f0-9]{24}$/i.test(String(fileId))) throw new Error('Invalid ImageKit file ID.');
+  const privateKey = (process.env.IMAGEKIT_PRIVATE_KEY || '').trim();
+  if (!privateKey) throw new Error('ImageKit is not configured.');
+  const headers = { Authorization: `Basic ${Buffer.from(`${privateKey}:`).toString('base64')}` };
+  const details = await fetch(`https://api.imagekit.io/v1/files/${encodeURIComponent(fileId)}/details`, { headers });
+  if (details.status === 404) return { fileId, status: 'already_deleted' };
+  if (!details.ok) throw new Error(`ImageKit file lookup failed (${details.status}).`);
+  const file = await details.json();
+  const url = String(file.url || '').split('?')[0];
+  if (!url) throw new Error('ImageKit file URL is unavailable.');
+  const references = preloadedReferences || await loadImageReferences(db);
+  if (references.some(json => json.includes(fileId) || json.includes(url))) {
+    return { fileId, status: 'in_use' };
+  }
+  const response = await fetch(`https://api.imagekit.io/v1/files/${encodeURIComponent(fileId)}`, { method: 'DELETE', headers });
+  if (response.status === 404) return { fileId, status: 'already_deleted' };
+  if (!response.ok) throw new Error(`ImageKit deletion failed (${response.status}).`);
+  return { fileId, status: 'deleted' };
+}
+
+app.post(['/api/admin/products/:productId/delete', '/admin/products/:productId/delete'], requireAdminAuth, async (req, res) => {
+  try {
+    const db = getTrustedFirestore();
+    const ref = db.collection('products').doc(String(req.params.productId));
+    const snapshot = await ref.get();
+    if (!snapshot.exists) return res.status(404).json({ error: 'Product not found.' });
+    const productImages = Array.isArray(snapshot.data().images) ? snapshot.data().images : [];
+    const imageIds = new Set(productImages.map(image => image?.publicId || image?.fileId).filter(id => /^[a-f0-9]{24}$/i.test(String(id || ''))));
+    const clean = url => String(url || '').split('?')[0];
+    const knownUrls = new Set(productImages.filter(image => image && typeof image === 'object' && /^[a-f0-9]{24}$/i.test(String(image.publicId || image.fileId || ''))).map(image => clean(image.url)));
+    // Only legacy images saved without an ImageKit ID need a library search.
+    const unknownUrls = new Set([snapshot.data().image, snapshot.data().thumbnailUrl,
+      ...productImages.map(image => typeof image === 'string' ? image : image?.url)]
+      .filter(url => typeof url === 'string' && url.includes('ik.imagekit.io'))
+      .map(clean)
+      .filter(url => !knownUrls.has(url)));
+    if (unknownUrls.size && process.env.IMAGEKIT_PRIVATE_KEY) {
+      const headers = { Authorization: `Basic ${Buffer.from(`${process.env.IMAGEKIT_PRIVATE_KEY.trim()}:`).toString('base64')}` };
+      for (let skip = 0; skip < 10000 && unknownUrls.size > 0; skip += 100) {
+        const response = await fetch(`https://api.imagekit.io/v1/files?skip=${skip}&limit=100`, { headers });
+        if (!response.ok) throw new Error(`ImageKit listing failed (${response.status}).`);
+        const page = await response.json();
+        page.forEach(file => {
+          const url = clean(file.url);
+          if (unknownUrls.has(url)) { imageIds.add(file.fileId); unknownUrls.delete(url); }
+        });
+        if (page.length < 100) break;
+      }
+    }
+    await ref.update({ active: false, isDeleted: true, deletedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
+    productCatalogCache = { products: null, expiresAt: 0 };
+    const references = imageIds.size ? await loadImageReferences(db) : [];
+    const imageCleanup = await Promise.all([...imageIds].map(async fileId => {
+      try { return await deleteUnusedImageKitFile(db, fileId, references); }
+      catch (error) { return { fileId, status: 'failed', error: error.message }; }
+    }));
+    return res.json({ success: true, imageCleanup });
+  } catch (error) {
+    console.error('Product deletion failed:', error);
+    return res.status(500).json({ error: 'Unable to delete product.' });
   }
 });
 
 // Admin-Protected Media Management API
 app.delete(['/api/imagekit/delete/:fileId', '/imagekit/delete/:fileId'], requireAdminAuth, async (req, res) => {
   const { fileId } = req.params;
-  if (!fileId) return res.status(400).json({ error: "Missing fileId" });
+  if (!fileId || !/^[A-Za-z0-9_-]{1,64}$/.test(fileId)) return res.status(400).json({ error: "Missing or invalid fileId" });
 
   try {
-    const privateKey = (process.env.IMAGEKIT_PRIVATE_KEY || '').trim();
-    if (!privateKey) return res.status(503).json({ error: 'ImageKit is not configured.' });
-
-    const response = await fetch(`https://api.imagekit.io/v1/files/${encodeURIComponent(fileId)}`, {
-      method: 'DELETE',
-      headers: {
-        Authorization: `Basic ${Buffer.from(`${privateKey}:`).toString('base64')}`
-      }
-    });
-    if (response.status === 404) {
-      return res.json({ success: true, message: 'File already deleted.' });
-    }
-    if (!response.ok) {
-      const body = await response.text();
-      throw new Error(`ImageKit deletion failed (${response.status}): ${body.slice(0, 200)}`);
-    }
-    return res.json({ success: true });
+    const result = await deleteUnusedImageKitFile(getTrustedFirestore(), fileId);
+    return res.json({ success: true, ...result });
   } catch (error) {
     console.error("ImageKit Delete Error:", error);
     res.status(502).json({ error: 'Image deletion failed.' });
@@ -1415,12 +1491,12 @@ app.post(['/api/create-order', '/create-order', '/api/razorpay/create-order', '/
 
   if (!keyId || !keySecret) {
     console.error('FATAL: Razorpay API keys are not configured in environment variables.');
-    return res.status(500).json({
-      error: 'Payment gateway configuration error: Razorpay credentials missing.'
+    return res.status(503).json({
+      error: 'Online payment is temporarily unavailable. Please try again later or choose Cash on Delivery.'
     });
   }
 
-  const { amount, currency = 'INR', receipt, items, couponCode } = req.body;
+  const { amount, currency = 'INR', receipt, items, couponCode } = req.body || {};
   if (String(currency).toUpperCase() !== 'INR') {
     return res.status(400).json({ error: 'Only INR payments are supported.' });
   }
@@ -1429,11 +1505,10 @@ app.post(['/api/create-order', '/create-order', '/api/razorpay/create-order', '/
   // Case 1: Items array supplied (Calculate authoritative total server-side)
   if (items && Array.isArray(items) && items.length > 0) {
     try {
-      const serverCalc = await calculateServerOrderTotal(items, couponCode);
+      const serverCalc = await calculateServerOrderTotal(items, couponCode, 'razorpay');
       amountInPaise = Math.round(serverCalc.finalTotal * 100);
     } catch (calcErr) {
-      console.error('Server order total calculation error:', calcErr);
-      return res.status(400).json({ error: calcErr.message || 'Error computing order total.' });
+      return sendError(res, calcErr, 'Order total calculation', 'Unable to compute the order total. Please try again.');
     }
   } else if (amount !== undefined && amount !== null && !isNaN(Number(amount))) {
     // Case 2: Direct amount supplied (in paise, as per Razorpay Standard Checkout spec)
@@ -1471,11 +1546,8 @@ app.post(['/api/create-order', '/create-order', '/api/razorpay/create-order', '/
       key: keyId
     });
   } catch (error) {
-    console.error('Razorpay create-order error:', error);
-    if (error.statusCode === 401 || (error.error && error.error.code === 'BAD_REQUEST_ERROR' && String(error.error.description).toLowerCase().includes('auth'))) {
-      return res.status(401).json({ error: 'Razorpay authentication failed. Please verify your API keys.' });
-    }
-    return res.status(500).json({ error: error.message || error.error?.description || 'Payment gateway order creation failed.' });
+    console.error('Razorpay create-order error:', error?.error?.description || error.message);
+    return res.status(502).json({ error: 'The payment gateway could not start this payment. Please try again.' });
   }
 });
 
@@ -1496,9 +1568,9 @@ app.post(['/api/verify-payment', '/verify-payment', '/api/razorpay/verify', '/ra
   const secret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
   if (!secret) {
     console.error('FATAL: RAZORPAY_KEY_SECRET is not configured on the server.');
-    return res.status(500).json({
+    return res.status(503).json({
       success: false,
-      error: 'Server payment configuration error: RAZORPAY_KEY_SECRET is missing.'
+      error: 'Online payment verification is temporarily unavailable.'
     });
   }
 
@@ -1527,25 +1599,26 @@ app.post(['/api/verify-payment', '/verify-payment', '/api/razorpay/verify', '/ra
       });
     }
   } catch (err) {
-    console.error('Razorpay verification error:', err);
+    console.error('Razorpay verification error:', err.message);
     return res.status(500).json({
       success: false,
-      error: 'Payment signature verification failed: ' + err.message
+      error: 'Payment signature verification failed.'
     });
   }
 });
 
 function normalizeShippingAddress(address = {}) {
-  const fullName = String(address.fullName || '').trim();
+  if (!address || typeof address !== 'object') address = {};
+  const fullName = String(address.fullName || '').trim().slice(0, 120);
   const phone = String(address.phone || '').replace(/\D/g, '').slice(-10);
-  const addressLine = String(address.addressLine || '').trim();
-  const city = String(address.city || '').trim();
-  const state = String(address.state || '').trim();
+  const addressLine = String(address.addressLine || '').trim().slice(0, 300);
+  const city = String(address.city || '').trim().slice(0, 80);
+  const state = String(address.state || '').trim().slice(0, 80);
   const pincode = String(address.pincode || '').replace(/\D/g, '').slice(0, 6);
-  const email = String(address.email || '').trim().toLowerCase();
+  const email = String(address.email || '').trim().toLowerCase().slice(0, 254);
 
   if (!fullName || !addressLine || !city || !/^[6-9]\d{9}$/.test(phone) || !/^\d{6}$/.test(pincode) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    throw new Error('A complete delivery address, valid Indian mobile number, and email address are required.');
+    throw httpError(400, 'A complete delivery address, valid Indian mobile number, and email address are required.');
   }
 
   return { fullName, phone, addressLine, city, state, pincode, email };
@@ -1553,18 +1626,18 @@ function normalizeShippingAddress(address = {}) {
 
 async function verifyRazorpayPayment({ razorpay_order_id, razorpay_payment_id, razorpay_signature }, expectedAmount) {
   if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
-    throw new Error('Missing payment verification details.');
+    throw httpError(400, 'Missing payment verification details.');
   }
 
   const secret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
-  if (!secret) throw new Error('Payment service is not configured.');
+  if (!secret) throw httpError(503, 'Payment service is not configured.');
 
   const body = `${razorpay_order_id}|${razorpay_payment_id}`;
   const expected = crypto.createHmac('sha256', secret).update(body).digest('hex');
   const expectedBuf = Buffer.from(expected, 'utf-8');
   const receivedBuf = Buffer.from(String(razorpay_signature), 'utf-8');
   if (expectedBuf.length !== receivedBuf.length || !crypto.timingSafeEqual(expectedBuf, receivedBuf)) {
-    throw new Error('Payment signature verification failed.');
+    throw httpError(400, 'Payment signature verification failed.');
   }
 
   const rzp = getRazorpayClient();
@@ -1577,10 +1650,38 @@ async function verifyRazorpayPayment({ razorpay_order_id, razorpay_payment_id, r
     gatewayPayment.order_id !== razorpay_order_id ||
     gatewayPayment.status !== 'captured'
   ) {
-    throw new Error('Payment details do not match the verified order.');
+    throw httpError(409, 'Payment details do not match the verified order.');
   }
 
   return { orderId: razorpay_order_id, paymentId: razorpay_payment_id };
+}
+
+function currentFinancialYear(now = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', year: 'numeric', month: 'numeric' }).formatToParts(now);
+  const year = Number(parts.find(part => part.type === 'year')?.value);
+  const month = Number(parts.find(part => part.type === 'month')?.value);
+  const start = month >= 4 ? year : year - 1;
+  return `${start}-${String(start + 1).slice(-2)}`;
+}
+function sharedCustomerKey(phone, email) {
+  const digits = String(phone || '').replace(/\D/g, '');
+  const local = digits.length >= 10 ? digits.slice(-10) : '';
+  if (/^[6-9]\d{9}$/.test(local)) return `phone_${crypto.createHash('sha256').update(local).digest('hex')}`;
+  const canonicalEmail = String(email || '').trim().toLowerCase();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(canonicalEmail)
+    ? `email_${crypto.createHash('sha256').update(canonicalEmail).digest('hex')}` : '';
+}
+async function notifyAdminReceipt(orderId, invoiceId) {
+  const target = String(process.env.ERP_ADMIN_RECEIPT_URL || '').trim();
+  const secret = String(process.env.ERP_SYNC_SECRET || '');
+  if (!target || !secret || !invoiceId) return;
+  const body = JSON.stringify({ orderId, invoiceId, eventId: `invoice_${crypto.createHash('sha256').update(orderId).digest('hex')}` });
+  const signature = crypto.createHmac('sha256', secret).update(body).digest('hex');
+  try {
+    const response = await fetch(target, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-erp-signature': signature },
+      body, signal: AbortSignal.timeout(5000) });
+    if (!response.ok) console.warn('Receipt delivery notifier returned a non-success status.');
+  } catch { console.warn('Receipt delivery notifier unavailable; outbox record remains pending.'); }
 }
 
 // Creates an immutable, server-validated order. Firebase Admin bypasses client
@@ -1589,14 +1690,15 @@ app.post(['/api/orders/create', '/orders/create'], requireAuth, async (req, res)
   if (!checkSensitiveRateLimit(req, res, 10)) return;
 
   try {
-    const { items, couponCode, shippingAddress, paymentMethod, payment, checkout_id: checkoutIdInput } = req.body;
+    const { items, couponCode, shippingAddress, paymentMethod, payment, checkout_id: checkoutIdInput,
+      whatsappInvoiceOptIn } = req.body || {};
     const normalizedPaymentMethod = String(paymentMethod || '').toLowerCase();
     if (!['cod', 'razorpay'].includes(normalizedPaymentMethod)) {
       return res.status(400).json({ error: 'Unsupported payment method.' });
     }
 
     const [calculation, address] = await Promise.all([
-      calculateServerOrderTotal(items, couponCode),
+      calculateServerOrderTotal(items, couponCode, normalizedPaymentMethod),
       Promise.resolve(normalizeShippingAddress(shippingAddress))
     ]);
 
@@ -1606,14 +1708,19 @@ app.post(['/api/orders/create', '/orders/create'], requireAuth, async (req, res)
     }
 
     const checkoutId = String(checkoutIdInput || '').trim();
-    if (normalizedPaymentMethod === 'cod' && !/^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/.test(checkoutId)) {
-      return res.status(422).json({ error: 'A stable checkout_id is required for cash-on-delivery retry safety.' });
+    const reservationsEnabled = process.env.ERP_RESERVATIONS_ENABLED === 'enabled';
+    if ((normalizedPaymentMethod === 'cod' || reservationsEnabled) && !/^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/.test(checkoutId)) {
+      return res.status(422).json({ error: 'A stable checkout_id is required for retry-safe checkout.' });
     }
     const orderId = paymentDetails
       ? `ORD-${paymentDetails.paymentId.replace(/[^A-Za-z0-9_-]/g, '')}`
       : `ORD-COD-${crypto.createHash('sha256').update(`${req.user.uid}|${checkoutId}`).digest('hex').slice(0, 32)}`;
     const db = getTrustedFirestore();
     const orderRef = db.collection('orders').doc(orderId);
+    const autoReceiptEnabled = process.env.ERP_AUTO_RECEIPTS_ENABLED === 'enabled';
+    const financialYear = currentFinancialYear();
+    const receiptCounterRef = db.collection('erp_invoiceSequences').doc(financialYear);
+    const customerKey = sharedCustomerKey(address.phone, address.email);
     const order = {
       userId: req.user.uid,
       userEmail: address.email,
@@ -1629,6 +1736,7 @@ app.post(['/api/orders/create', '/orders/create'], requireAuth, async (req, res)
       paymentMethod: normalizedPaymentMethod === 'cod' ? 'Cash on Delivery' : 'Razorpay Online Payment',
       paymentStatus: normalizedPaymentMethod === 'cod' ? 'Pending (COD)' : 'Paid',
       paymentId: paymentDetails?.paymentId || null,
+      whatsappInvoiceOptIn: whatsappInvoiceOptIn === true,
       razorpayOrderId: paymentDetails?.orderId || null,
       status: 'Processing',
       createdAt: FieldValue.serverTimestamp(),
@@ -1639,7 +1747,7 @@ app.post(['/api/orders/create', '/orders/create'], requireAuth, async (req, res)
       userId: req.user.uid,
       paymentMethod: normalizedPaymentMethod,
       paymentId: paymentDetails?.paymentId || null,
-      checkoutId: normalizedPaymentMethod === 'cod' ? checkoutId : null,
+      checkoutId: checkoutId || null,
       address,
       items: calculation.items,
       totalAmount: calculation.finalTotal
@@ -1655,6 +1763,14 @@ app.post(['/api/orders/create', '/orders/create'], requireAuth, async (req, res)
         }
         return { duplicate: true };
       }
+      const reservationRef = reservationsEnabled ? db.collection('erp_reservations').doc(reservationIdFor(req.user.uid, checkoutId)) : null;
+      const reservationSnap = reservationRef ? await transaction.get(reservationRef) : null;
+      const hold = reservationSnap?.data();
+      if (reservationsEnabled && (!hold || hold.userId !== req.user.uid || hold.state !== 'active' ||
+          hold.expiresAt.toMillis() <= Date.now() || hold.fingerprint !== linesFingerprint(calculation.items))) {
+        throw Object.assign(new Error('Checkout reservation expired or changed. Refresh your cart before placing the order.'), { statusCode: 409 });
+      }
+      const receiptCounter = autoReceiptEnabled ? await transaction.get(receiptCounterRef) : null;
 
       const productRefs = new Map();
       for (const item of calculation.items) {
@@ -1678,93 +1794,91 @@ app.post(['/api/orders/create', '/orders/create'], requireAuth, async (req, res)
         working.set(productId, { ref: productRef, data: snapshot.data() });
       }
 
+      const unusedHeldLines = hold ? [...hold.lines] : [];
       calculation.items.forEach((item, itemIndex) => {
         const productId = String(item.productId || item.id);
         const state = working.get(productId);
         const product = state.data;
         const quantity = Math.max(1, Number.parseInt(item.quantity, 10) || 1);
-        const variants = Array.isArray(product.variants) ? product.variants.map(variant => ({ ...variant })) : [];
-        let sku = product.sku || '';
-        let size = item.size || item.selectedSize || 'One Size';
-        let color = item.color || item.selectedColor || product.primaryColor || 'Standard';
-        let stockAfter;
-
-        if (variants.length > 0) {
-          const wantedSize = String(size).trim().toLowerCase();
-          const wantedColor = String(color).trim().toLowerCase();
-          let variantIndex = variants.findIndex(variant => {
-            const variantSize = String(variant.size || '').trim().toLowerCase();
-            const variantColor = String(variant.color || 'standard').trim().toLowerCase();
-            return variantSize === wantedSize && (variantColor === wantedColor || variantColor === 'standard' || variantColor === 'default');
-          });
-          if (variantIndex < 0) variantIndex = variants.findIndex(variant => String(variant.size || '').trim().toLowerCase() === wantedSize);
-          if (variantIndex < 0) {
-            const mismatch = new Error(`The selected variant for ${product.name || 'an item'} no longer exists.`);
-            mismatch.statusCode = 409;
-            throw mismatch;
-          }
-          const variant = variants[variantIndex];
-          const current = Number.parseInt(variant.stock ?? variant.quantity, 10) || 0;
-          if (current < quantity) {
-            const shortage = new Error(`${product.name || 'An item'} does not have enough stock available.`);
-            shortage.statusCode = 409;
-            throw shortage;
-          }
-          stockAfter = current - quantity;
-          sku = variant.sku || sku;
-          size = variant.size || size;
-          color = variant.color || color;
-          variants[variantIndex] = { ...variant, stock: stockAfter, quantity: stockAfter };
-          const totalStock = variants.reduce((sum, variantItem) => sum + (Number.parseInt(variantItem.stock ?? variantItem.quantity, 10) || 0), 0);
-          state.data = {
-            ...product,
-            variants,
-            stock: totalStock,
-            quantity: totalStock,
-            inStock: totalStock > 0,
-            active: totalStock > 0 ? true : product.active,
-            sizes: [...new Set(variants.filter(variantItem => (Number.parseInt(variantItem.stock ?? variantItem.quantity, 10) || 0) > 0).map(variantItem => variantItem.size))]
-          };
-        } else {
-          const current = Number.parseInt(product.stock ?? product.quantity, 10) || 0;
-          if (current < quantity) {
-            const shortage = new Error(`${product.name || 'An item'} does not have enough stock available.`);
-            shortage.statusCode = 409;
-            throw shortage;
-          }
-          stockAfter = current - quantity;
-          state.data = { ...product, stock: stockAfter, quantity: stockAfter, inStock: stockAfter > 0, active: stockAfter > 0 ? true : product.active };
-        }
+        const heldIndex = hold ? unusedHeldLines.findIndex(line => line.productId === productId && line.quantity === quantity &&
+          line.size === String(item.size || item.selectedSize || '').trim().toLowerCase() &&
+          line.color === String(item.color || item.selectedColor || '').trim().toLowerCase()) : -1;
+        if (hold && heldIndex < 0) throw Object.assign(new Error('Reserved item changed. Refresh checkout.'), { statusCode: 409 });
+        const heldLine = heldIndex >= 0 ? unusedHeldLines.splice(heldIndex, 1)[0] : null;
+        let changed;
+        try { changed = applyStockAction(product, { ...item, ...(heldLine ? { sku: heldLine.sku } : {}) }, hold ? 'finalize' : 'sale'); }
+        catch { throw Object.assign(new Error(`${product.name || 'An item'} does not have enough stock available.`), { statusCode: 409 }); }
+        state.data = changed.product;
 
         const movementId = `web_${crypto.createHash('sha256').update(`${orderId}|${itemIndex}|deduction`).digest('hex')}`;
         transaction.create(db.collection('stockMovements').doc(movementId), {
           movementId,
           productId,
           webProductId: product.webProductId || productId,
-          sku,
-          size,
-          color,
+          sku: changed.sku,
+          size: changed.size,
+          color: changed.color,
           deltaChange: -quantity,
           source: 'website',
           reason: 'online_order',
           orderId,
           externalReference: orderId,
-          stockAfter,
+          stockAfter: changed.stockAfter,
           createdAt: FieldValue.serverTimestamp()
         });
       });
 
+      if (reservationRef) {
+        transaction.update(reservationRef, { state: 'finalized', orderId, finalizedAt: FieldValue.serverTimestamp() });
+        transaction.create(db.collection('erp_reservationEvents').doc(`${reservationRef.id}_finalize`), {
+          reservationId: reservationRef.id, event: 'finalize', orderId, createdAt: FieldValue.serverTimestamp()
+        });
+      }
+
       for (const state of working.values()) {
         transaction.update(state.ref, { ...state.data, updatedAt: FieldValue.serverTimestamp() });
+      }
+      let invoiceId = null;
+      if (autoReceiptEnabled) {
+        const invoiceNumber = Number(receiptCounter?.data()?.lastNumber || 0) + 1;
+        invoiceId = `BOG-${financialYear}-${String(invoiceNumber).padStart(5, '0')}`;
+        transaction.set(receiptCounterRef, { lastNumber: invoiceNumber, updatedAt: FieldValue.serverTimestamp() });
+        transaction.set(db.collection('erp_orderMeta').doc(orderId), {
+          channel: 'Website', invoiceId, customerKey: customerKey || null, createdAt: FieldValue.serverTimestamp()
+        }, { merge: true });
+        transaction.create(db.collection('erp_invoices').doc(invoiceId), {
+          orderId, invoiceNumber, fiscalYear: financialYear, lines: calculation.items,
+          subtotal: calculation.subtotal, discount: calculation.discount + calculation.couponDiscount,
+          total: calculation.finalTotal, customerName: address.fullName, customerPhone: address.phone,
+          customerEmail: address.email, customerKey: customerKey || null,
+          paymentMethod: order.paymentMethod, paymentId: paymentDetails?.paymentId || null,
+          channel: 'Website', kind: 'sales_receipt', whatsappOptIn: whatsappInvoiceOptIn === true,
+          createdAt: FieldValue.serverTimestamp()
+        });
+        transaction.create(db.collection('erp_syncLog').doc(`invoice_${crypto.createHash('sha256').update(orderId).digest('hex')}`), {
+          event: 'invoice_delivery', source: 'website', status: whatsappInvoiceOptIn === true ? 'awaiting_provider' : 'consent_missing',
+          invoiceId, retryCount: 0, createdAt: FieldValue.serverTimestamp()
+        });
+      }
+      if (customerKey) {
+        transaction.set(db.collection('erp_customerProfiles').doc(customerKey), {
+          customerKey, name: address.fullName, phone: address.phone, email: address.email,
+          websiteUserId: req.user.uid, updatedAt: FieldValue.serverTimestamp()
+        }, { merge: true });
+        transaction.create(db.collection('erp_customerLedger').doc(orderId), {
+          customerKey, orderId, invoiceId: invoiceId || null, channel: 'Website',
+          creditDelta: 0, loyaltyDelta: normalizedPaymentMethod === 'razorpay' ? Math.floor(calculation.finalTotal / 100) : 0,
+          createdAt: FieldValue.serverTimestamp()
+        });
       }
       transaction.create(orderRef, {
         ...order,
         requestFingerprint,
-        checkoutId: normalizedPaymentMethod === 'cod' ? checkoutId : null,
+        checkoutId: checkoutId || null,
         inventoryDeducted: true,
         inventoryDeductedAt: FieldValue.serverTimestamp()
       });
-      return { duplicate: false };
+      return { duplicate: false, invoiceId };
     });
 
     if (transactionResult.duplicate) return res.json({ success: true, orderId, duplicate: true });
@@ -1802,11 +1916,21 @@ app.post(['/api/orders/create', '/orders/create'], requireAuth, async (req, res)
     });
 
     productCatalogCache = { products: null, expiresAt: 0 };
+    if (whatsappInvoiceOptIn === true && transactionResult.invoiceId) {
+      await notifyAdminReceipt(orderId, transactionResult.invoiceId);
+    }
 
-    res.status(201).json({ success: true, orderId, totalAmount: calculation.finalTotal });
+    // Admin email alert: bounded so a slow mail server never delays checkout,
+    // and never able to fail an order that is already saved.
+    await Promise.race([
+      notifyAdminsOfOrder(db, orderId, order).catch(alertError => console.warn('Order admin alert skipped:', alertError.message)),
+      new Promise(resolve => setTimeout(resolve, 4000).unref())
+    ]);
+
+    res.status(201).json({ success: true, orderId, invoiceId: transactionResult.invoiceId,
+      totalAmount: calculation.finalTotal });
   } catch (error) {
-    console.error('Secure order creation failed:', error.message);
-    res.status(error.statusCode || 400).json({ error: error.message || 'Unable to create order.' });
+    return sendError(res, error, 'Secure order creation', 'Unable to create your order right now. Retrying is safe and will not create a duplicate order.');
   }
 });
 
@@ -1959,6 +2083,10 @@ app.post(['/api/orders/track', '/orders/track'], async (req, res) => {
     res.status(500).json({ error: 'Unable to track order. Please try again.' });
   }
 });
+
+// Courier waybills are short alphanumeric codes. Validating them keeps
+// attacker-controlled text out of courier API URLs and database queries.
+const isValidWaybill = (value) => /^[A-Za-z0-9-]{6,40}$/.test(String(value || ''));
 
 // ─── Delhivery One: OAuth Token Cache ─────────────────────────────────────
 // ─── Delhivery One: Auth Token Helper ─────────────────────────────────────
@@ -2118,9 +2246,8 @@ async function syncDelhiveryTrackingForWaybill(waybill, options = {}) {
     if (cmsClient) headers['Client-CMS'] = cmsClient;
   }
 
-  const url = apiKey
-    ? `https://track.delhivery.com/api/v1/packages/json/?token=${apiKey}&waybill=${cleanWaybill}`
-    : `https://track.delhivery.com/api/v1/packages/json/?waybill=${cleanWaybill}`;
+  // The API key travels in the Authorization header only, never in the URL.
+  const url = `https://track.delhivery.com/api/v1/packages/json/?waybill=${encodeURIComponent(cleanWaybill)}`;
 
   let rawStatus = null;
   let rawCode = null;
@@ -2291,8 +2418,8 @@ const pincodeLookupCache = new Map();
 
 // ─── Delhivery One: Check Pincode Serviceability ─────────────────────────
 app.post(['/api/delhivery/pincode/check', '/delhivery/pincode/check'], async (req, res) => {
-  const { pincode } = req.body;
-  if (!pincode || !/^\d{6}$/.test(pincode)) {
+  const pincode = String(req.body?.pincode ?? '').trim();
+  if (!/^\d{6}$/.test(pincode)) {
     return res.status(400).json({ serviceable: false, error: 'Valid 6-digit Indian PIN code required.' });
   }
 
@@ -2321,12 +2448,10 @@ app.post(['/api/delhivery/pincode/check', '/delhivery/pincode/check'], async (re
       if (cmsClient) headers['Client-CMS'] = cmsClient;
     }
 
-    const url = apiKey
-      ? `https://track.delhivery.com/c/api/pin-codes/json/?token=${apiKey}&filter_codes=${pincode}`
-      : `https://track.delhivery.com/c/api/pin-codes/json/?filter_codes=${pincode}`;
+    const url = `https://track.delhivery.com/c/api/pin-codes/json/?filter_codes=${encodeURIComponent(pincode)}`;
 
     try {
-      const response = await fetch(url, { headers });
+      const response = await fetch(url, { headers, signal: AbortSignal.timeout(5000) });
       if (response.ok) {
         const data = await response.json();
         const deliveryCodes = data?.delivery_codes || [];
@@ -2357,7 +2482,7 @@ app.post(['/api/delhivery/pincode/check', '/delhivery/pincode/check'], async (re
 
     // 2. Dual-Layer Validation via India Post Official API
     try {
-      const postResponse = await fetch(`https://api.postalpincode.in/pincode/${pincode}`);
+      const postResponse = await fetch(`https://api.postalpincode.in/pincode/${pincode}`, { signal: AbortSignal.timeout(5000) });
       if (postResponse.ok) {
         const postData = await postResponse.json();
         if (postData && postData[0] && postData[0].Status === 'Success' && postData[0].PostOffice && postData[0].PostOffice.length > 0) {
@@ -2397,8 +2522,8 @@ app.post(['/api/delhivery/pincode/check', '/delhivery/pincode/check'], async (re
 
 // ─── Delhivery One: Lookup Pincode by City / Place Name ────────────────────
 app.post(['/api/delhivery/pincode/lookup-by-place', '/delhivery/pincode/lookup-by-place'], async (req, res) => {
-  const { place } = req.body;
-  if (!place || place.trim().length < 3) {
+  const place = String(req.body?.place ?? '').slice(0, 80);
+  if (place.trim().length < 3) {
     return res.status(400).json({ suggestions: [] });
   }
 
@@ -2409,7 +2534,7 @@ app.post(['/api/delhivery/pincode/lookup-by-place', '/delhivery/pincode/lookup-b
   }
 
   try {
-    const postResponse = await fetch(`https://api.postalpincode.in/postoffice/${encodeURIComponent(place.trim())}`);
+    const postResponse = await fetch(`https://api.postalpincode.in/postoffice/${encodeURIComponent(place.trim())}`, { signal: AbortSignal.timeout(5000) });
     if (postResponse.ok) {
       const postData = await postResponse.json();
       if (postData && postData[0] && postData[0].Status === 'Success' && postData[0].PostOffice) {
@@ -2431,6 +2556,8 @@ app.post(['/api/delhivery/pincode/lookup-by-place', '/delhivery/pincode/lookup-b
   }
 });
 
+
+registerDelhiveryLabelRoutes(app, { getDb: getTrustedFirestore, requireAdminAuth });
 
 // ─── Delhivery One: Create Order Shipment (Generate AWB) ──────────────────
 app.post(['/api/delhivery/create-shipment', '/delhivery/create-shipment'], requireAdminAuth, async (req, res) => {
@@ -2483,14 +2610,16 @@ app.post(['/api/delhivery/create-shipment', '/delhivery/create-shipment'], requi
     formParams.append('format', 'json');
     formParams.append('data', JSON.stringify(payload));
 
+    let providerRemark = '';
     try {
       const response = await fetch('https://track.delhivery.com/api/cmu/create.json', {
         method: 'POST',
         headers,
-        body: formParams.toString()
+        body: formParams.toString(),
+        signal: AbortSignal.timeout(15000)
       });
       const apiData = await response.json().catch(() => ({}));
-      console.log('Delhivery API shipment creation response:', apiData);
+      console.log(`Delhivery shipment creation for ${String(orderId).slice(0, 40)}: ${apiData?.packages?.[0]?.waybill ? 'created' : 'no waybill returned'}`);
       if (apiData.packages && apiData.packages[0] && apiData.packages[0].waybill) {
         return res.json({
           success: true,
@@ -2504,13 +2633,21 @@ app.post(['/api/delhivery/create-shipment', '/delhivery/create-shipment'], requi
       }
       if (apiData.rmk) {
         console.warn('Delhivery API remark:', apiData.rmk);
+        providerRemark = String(apiData.rmk).slice(0, 200);
       }
     } catch (apiErr) {
       console.warn('Delhivery live API call warning:', apiErr.message);
     }
 
+    // A made-up AWB would send customers to tracking pages that do not exist,
+    // so production reports the failure instead. Local development keeps a
+    // clearly-marked simulated AWB for testing the admin flow.
+    if (IS_PRODUCTION) {
+      return res.status(502).json({ error: `Delhivery did not create the shipment${providerRemark ? `: ${providerRemark}` : '. Check the courier configuration and try again.'}` });
+    }
     res.json({
       success: true,
+      simulated: true,
       waybill,
       courier: 'Delhivery Express',
       status: 'Manifested',
@@ -2519,17 +2656,27 @@ app.post(['/api/delhivery/create-shipment', '/delhivery/create-shipment'], requi
       createdAt: new Date().toISOString()
     });
   } catch (error) {
-    console.error('Delhivery create shipment error:', error);
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, 'Delhivery create shipment', 'Shipment creation failed.');
   }
 });
 
 // ─── Delhivery One: Cancel Shipment / Pickup ─────────────────────────────
 app.post(['/api/delhivery/cancel-shipment', '/delhivery/cancel-shipment'], requireAuth, async (req, res) => {
-  const { waybill, reason } = req.body;
-  if (!waybill) return res.status(400).json({ error: 'Waybill number is required.' });
+  const waybill = String(req.body?.waybill || '').trim();
+  const reason = String(req.body?.reason || '').trim().slice(0, 200);
+  if (!isValidWaybill(waybill)) return res.status(400).json({ error: 'A valid waybill number is required.' });
 
   try {
+    // Customers may only cancel the shipment of their own, still-processing order.
+    if (!req.isAdmin) {
+      const matches = await getTrustedFirestore().collection('orders').where('waybill', '==', waybill).limit(5).get();
+      const order = matches.docs.map(doc => doc.data()).find(data => ownsOrder(data, req.user));
+      if (!order) return res.status(403).json({ error: 'You can only cancel shipments for your own orders.' });
+      if (String(order.status || 'Processing').toLowerCase() !== 'processing') {
+        return res.status(409).json({ error: 'This shipment can no longer be cancelled online. Please contact support.' });
+      }
+    }
+
     const apiKey = process.env.DELHIVERY_API_KEY;
     const token = await getDelhiveryAuthToken();
     const cmsClient = process.env.D1_CLIENT_CMS || '';
@@ -2550,12 +2697,10 @@ app.post(['/api/delhivery/cancel-shipment', '/delhivery/cancel-shipment'], requi
           waybill,
           cancellation: 'true',
           reason: reason || 'Customer requested order cancellation'
-        })
+        }),
+        signal: AbortSignal.timeout(10000)
       });
-      if (response.ok) {
-        const data = await response.json().catch(() => ({}));
-        console.log('Delhivery shipment cancellation response:', data);
-      }
+      console.log(`Delhivery shipment cancellation for ${waybill}: HTTP ${response.status}`);
     } catch (dErr) {
       console.warn('Delhivery live cancellation API warning:', dErr.message);
     }
@@ -2567,42 +2712,25 @@ app.post(['/api/delhivery/cancel-shipment', '/delhivery/cancel-shipment'], requi
       message: 'Shipment cancellation processed.'
     });
   } catch (error) {
-    console.error('Delhivery cancel shipment error:', error);
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, 'Delhivery cancel shipment', 'Shipment cancellation failed.');
   }
 });
 
 // ─── Delhivery One: Track Shipment ────────────────────────────────────────
 app.get(['/api/delhivery/track/:waybill', '/delhivery/track/:waybill'], async (req, res) => {
   const { waybill } = req.params;
-  if (!waybill) return res.status(400).json({ error: 'Waybill number required.' });
+  if (!/^[A-Za-z0-9-]{5,48}$/.test(waybill)) return res.status(400).json({ error: 'Enter a valid waybill number.' });
+  if (!checkSensitiveRateLimit(req, res, 30)) return;
 
   try {
-    const trackingData = await syncDelhiveryTrackingForWaybill(waybill, { forceRefresh: true });
+    const trackingData = await syncDelhiveryTrackingForWaybill(waybill);
     if (trackingData) {
       return res.json(trackingData);
     }
 
-    // Structured response fallback for generated waybills
-    res.json({
-      waybill,
-      status: 'In Transit',
-      shipmentStatus: INTERNAL_STATUS.IN_TRANSIT,
-      courier: 'Delhivery Express',
-      statusLocation: 'Delhivery Central Logistics Hub',
-      origin: 'Brothers Outfit Warehouse',
-      trackingUrl: `https://www.delhivery.com/track/package/${waybill}`,
-      timelineStep: 3,
-      isDelivered: false,
-      scans: [
-        { time: new Date(Date.now() - 3600000 * 24).toLocaleString(), title: 'Manifested & Picked Up by Delhivery Agent' },
-        { time: new Date(Date.now() - 3600000 * 12).toLocaleString(), title: 'Arrived at Delhivery Regional Processing Facility' },
-        { time: new Date(Date.now() - 3600000 * 2).toLocaleString(), title: 'In Transit to Destination Hub' }
-      ]
-    });
+    return res.status(404).json({ error: 'No tracking information is available for this waybill.' });
   } catch (error) {
-    console.error('Delhivery tracking error:', error);
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, 'Delhivery tracking', 'Tracking is temporarily unavailable.');
   }
 });
 
@@ -2612,7 +2740,9 @@ app.post(['/api/delhivery/webhook', '/delhivery/webhook'], async (req, res) => {
 
   const webhookSecret = (process.env.DELHIVERY_WEBHOOK_SECRET || '').trim();
   if (IS_PRODUCTION && !webhookSecret) {
-    return res.status(503).json({ error: 'Webhook authentication is not configured.' });
+    // Unconfigured means no caller can be authenticated: refuse the request
+    // (a client error), rather than reporting a server fault on every call.
+    return res.status(401).json({ error: 'Webhook authentication is not configured.' });
   }
   if (webhookSecret) {
     const supplied = String(req.headers['x-delhivery-webhook-secret'] || '');
@@ -2630,16 +2760,16 @@ app.post(['/api/delhivery/webhook', '/delhivery/webhook'], async (req, res) => {
     }
 
     // Support single event or batch events
-    const rawEvents = Array.isArray(payload)
+    const rawEvents = (Array.isArray(payload)
       ? payload
-      : (Array.isArray(payload.ShipmentData) ? payload.ShipmentData : [payload]);
+      : (Array.isArray(payload.ShipmentData) ? payload.ShipmentData : [payload])).slice(0, 100);
 
     const results = [];
 
     for (const item of rawEvents) {
       const ship = item.Shipment || item;
       const waybill = String(ship.AWB || ship.waybill || ship.Waybill || item.waybill || item.AWB || '').trim();
-      if (!waybill) continue;
+      if (!isValidWaybill(waybill)) continue;
 
       const syncResult = await syncDelhiveryTrackingForWaybill(waybill, { forceRefresh: true });
       results.push({
@@ -2655,9 +2785,9 @@ app.post(['/api/delhivery/webhook', '/delhivery/webhook'], async (req, res) => {
       results
     });
   } catch (webhookErr) {
-    console.error('Delhivery webhook error:', webhookErr);
+    console.error('Delhivery webhook error:', webhookErr.message);
     // Return 200 with status to prevent webhook retry flooding
-    return res.status(200).json({ success: false, error: webhookErr.message });
+    return res.status(200).json({ success: false, error: 'Webhook event could not be processed.' });
   }
 });
 
@@ -2725,7 +2855,7 @@ async function createDelhiveryReversePickup(order, exchangeRequest) {
     });
 
     const apiData = await response.json().catch(() => ({}));
-    console.log('[Delhivery Reverse Pickup Response]:', apiData);
+    console.log(`[Delhivery Reverse Pickup] exchange ${exchangeRequest.id}: ${apiData?.packages?.[0]?.waybill ? 'created' : 'no waybill returned'}`);
 
     if (apiData.packages && apiData.packages[0] && apiData.packages[0].waybill) {
       const realAwb = apiData.packages[0].waybill;
@@ -2745,8 +2875,10 @@ async function createDelhiveryReversePickup(order, exchangeRequest) {
     console.warn('Delhivery reverse pickup live API call warning:', apiErr.message);
   }
 
+  if (IS_PRODUCTION) return null;
   return {
     success: true,
+    simulated: true,
     waybill: fallbackAwb,
     status: 'SCHEDULED',
     trackingUrl: `https://www.delhivery.com/track/package/${fallbackAwb}`,
@@ -2772,10 +2904,10 @@ app.post(['/api/exchanges/create', '/exchanges/create'], requireAuth, async (req
     const requestedSize = String(reqSize || requestedVariant?.size || '').trim();
     const requestedColor = String(reqColor || requestedVariant?.color || '').trim();
 
-    if (!orderId) {
+    if (!orderId || typeof orderId !== 'string' || orderId.length > 128 || orderId.includes('/')) {
       return res.status(400).json({ error: 'Order ID is required.' });
     }
-    if (!reason) {
+    if (!reason || typeof reason !== 'string') {
       return res.status(400).json({ error: 'Please select an exchange reason.' });
     }
     if (!requestedSize) {
@@ -2795,9 +2927,7 @@ app.post(['/api/exchanges/create', '/exchanges/create'], requireAuth, async (req
     const orderData = orderDoc.data();
 
     // 1. Verify customer ownership
-    const isOwner = (orderData.userId && orderData.userId === req.user.uid) ||
-      (orderData.userEmail && req.user.email && orderData.userEmail.toLowerCase() === req.user.email.toLowerCase());
-    if (!isOwner && !req.isAdmin) {
+    if (!ownsOrder(orderData, req.user) && !req.isAdmin) {
       return res.status(403).json({ error: 'Unauthorized: You can only request exchanges for your own orders.' });
     }
 
@@ -2890,7 +3020,7 @@ app.post(['/api/exchanges/create', '/exchanges/create'], requireAuth, async (req
         color: requestedColor ? String(requestedColor).trim() : (selectedItem.color || 'Default')
       },
       quantity: 1,
-      reason: String(reason).trim(),
+      reason: String(reason).trim().slice(0, 200),
       customerMessage: sanitizedMessage,
       status: EXCHANGE_STATUS.PENDING_ADMIN_REVIEW,
       unboxingVideoConfirmed: true,
@@ -2962,8 +3092,7 @@ app.post(['/api/exchanges/create', '/exchanges/create'], requireAuth, async (req
       message: 'Exchange request submitted successfully. Our team will review your request and schedule your pickup.'
     });
   } catch (error) {
-    console.error('Submit exchange error:', error);
-    res.status(500).json({ error: error.message || 'Unable to submit exchange request.' });
+    return sendError(res, error, 'Submit exchange', 'Unable to submit exchange request.');
   }
 });
 
@@ -3146,8 +3275,7 @@ app.post(['/api/exchanges/admin/approve', '/exchanges/admin/approve'], requireAd
       message: 'Exchange request approved successfully.'
     });
   } catch (error) {
-    console.error('Approve exchange error:', error);
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, 'Approve exchange', 'Unable to approve the exchange request.');
   }
 });
 
@@ -3155,9 +3283,9 @@ app.post(['/api/exchanges/admin/approve', '/exchanges/admin/approve'], requireAd
 // BUSINESS RULE: Mandatory rejection reason. NO reverse pickup created!
 app.post(['/api/exchanges/admin/reject', '/exchanges/admin/reject'], requireAdminAuth, async (req, res) => {
   try {
-    const { exchangeId, reason } = req.body;
+    const { exchangeId, reason } = req.body || {};
     if (!exchangeId) return res.status(400).json({ error: 'Exchange ID required.' });
-    if (!reason || !reason.trim()) {
+    if (!reason || typeof reason !== 'string' || !reason.trim()) {
       return res.status(400).json({ error: 'Please provide a clear rejection reason.' });
     }
 
@@ -3170,7 +3298,7 @@ app.post(['/api/exchanges/admin/reject', '/exchanges/admin/reject'], requireAdmi
     const docRef = snap.docs[0].ref;
     const exchangeData = snap.docs[0].data();
 
-    const cleanReason = String(reason).trim();
+    const cleanReason = String(reason).trim().slice(0, 500);
     const history = Array.isArray(exchangeData.history) ? [...exchangeData.history] : [];
     history.push({
       status: EXCHANGE_STATUS.REJECTED,
@@ -3217,8 +3345,7 @@ app.post(['/api/exchanges/admin/reject', '/exchanges/admin/reject'], requireAdmi
       message: 'Exchange request rejected. Customer has been notified.'
     });
   } catch (error) {
-    console.error('Reject exchange error:', error);
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, 'Reject exchange', 'Unable to reject the exchange request.');
   }
 });
 
@@ -3240,7 +3367,7 @@ app.post(['/api/exchanges/admin/retry-reverse-pickup', '/exchanges/admin/retry-r
 
     const pickupResult = await createDelhiveryReversePickup(orderData, exchangeData);
     if (!pickupResult || !pickupResult.waybill) {
-      return res.status(500).json({ error: 'Delhivery reverse pickup creation failed. Please check pincode/serviceability.' });
+      return res.status(502).json({ error: 'Delhivery reverse pickup creation failed. Please check pincode/serviceability.' });
     }
 
     const history = Array.isArray(exchangeData.history) ? [...exchangeData.history] : [];
@@ -3267,17 +3394,22 @@ app.post(['/api/exchanges/admin/retry-reverse-pickup', '/exchanges/admin/retry-r
       message: `Reverse pickup scheduled! AWB: ${pickupResult.waybill}`
     });
   } catch (error) {
-    console.error('Retry reverse pickup error:', error);
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, 'Retry reverse pickup', 'Unable to schedule the reverse pickup.');
   }
 });
 
 // ─── Admin: Advance Exchange Status ───────────────────────────────────────
 app.post(['/api/exchanges/admin/update-status', '/exchanges/admin/update-status'], requireAdminAuth, async (req, res) => {
   try {
-    const { exchangeId, nextStatus, replacementAwb, note } = req.body;
+    const { exchangeId, nextStatus, replacementAwb, note } = req.body || {};
     if (!exchangeId || !nextStatus) {
       return res.status(400).json({ error: 'Exchange ID and next status are required.' });
+    }
+    if (!Object.values(EXCHANGE_STATUS).includes(nextStatus)) {
+      return res.status(422).json({ error: `Unsupported exchange status "${String(nextStatus).slice(0, 40)}".` });
+    }
+    if (replacementAwb && !isValidWaybill(String(replacementAwb).trim())) {
+      return res.status(422).json({ error: 'Replacement AWB must be a valid waybill number.' });
     }
 
     const db = getTrustedFirestore();
@@ -3292,7 +3424,7 @@ app.post(['/api/exchanges/admin/update-status', '/exchanges/admin/update-status'
       status: nextStatus,
       timestamp: new Date().toISOString(),
       actor: 'Admin',
-      note: note || `Status updated to ${nextStatus}`
+      note: note ? String(note).slice(0, 500) : `Status updated to ${nextStatus}`
     });
 
     const updateData = {
@@ -3347,8 +3479,7 @@ app.post(['/api/exchanges/admin/update-status', '/exchanges/admin/update-status'
 
     res.json({ success: true, status: nextStatus });
   } catch (error) {
-    console.error('Update exchange status error:', error);
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, 'Update exchange status', 'Unable to update the exchange status.');
   }
 });
 
@@ -3378,8 +3509,8 @@ app.get(['/api/notifications/customer', '/notifications/customer'], requireAuth,
 // ─── Customer: Mark Notification Read ─────────────────────────────────────
 app.post(['/api/notifications/customer/mark-read', '/notifications/customer/mark-read'], requireAuth, async (req, res) => {
   try {
-    const { notificationId } = req.body;
-    if (!notificationId) return res.status(400).json({ error: 'Notification ID required.' });
+    const notificationId = String(req.body?.notificationId || '');
+    if (!notificationId || notificationId.length > 128 || notificationId.includes('/')) return res.status(400).json({ error: 'Notification ID required.' });
 
     const db = getTrustedFirestore();
     const notifRef = db.collection('customerNotifications').doc(notificationId);
@@ -3391,8 +3522,7 @@ app.post(['/api/notifications/customer/mark-read', '/notifications/customer/mark
 
     res.json({ success: true });
   } catch (error) {
-    console.error('Mark notification read error:', error);
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, 'Mark notification read', 'Unable to update the notification.');
   }
 });
 
@@ -3485,7 +3615,7 @@ async function cancelOrderAndRestoreStock(db, orderRef, { cancelledBy, cancellat
 
         const totalStock = variants.reduce((total, variant) => total + (parseInt(variant.stock ?? variant.quantity, 10) || 0), 0);
         const availableSizes = [...new Set(variants
-          .filter(variant => (parseInt(variant.stock ?? variant.quantity, 10) || 0) > 0)
+          .filter(variant => (parseInt(variant.stock ?? variant.quantity, 10) || 0) - (parseInt(variant.reserved ?? 0, 10) || 0) > 0)
           .map(variant => variant.size)
           .filter(Boolean))];
         transaction.update(ref, {
@@ -3493,7 +3623,7 @@ async function cancelOrderAndRestoreStock(db, orderRef, { cancelledBy, cancellat
           stock: totalStock,
           quantity: totalStock,
           inStock: totalStock > 0,
-          active: totalStock > 0 ? true : product.active,
+          active: product.active,
           sizes: availableSizes,
           updatedAt: FieldValue.serverTimestamp()
         });
@@ -3523,7 +3653,7 @@ async function cancelOrderAndRestoreStock(db, orderRef, { cancelledBy, cancellat
           stock,
           quantity: stock,
           inStock: stock > 0,
-          active: stock > 0 ? true : product.active,
+          active: product.active,
           updatedAt: FieldValue.serverTimestamp()
         });
       }
@@ -3547,17 +3677,14 @@ async function cancelOrderAndRestoreStock(db, orderRef, { cancelledBy, cancellat
 app.post(['/api/orders/cancel', '/orders/cancel'], requireAuth, async (req, res) => {
   try {
     const { orderId, reason } = req.body || {};
-    if (!orderId) return res.status(400).json({ error: 'Order ID is required.' });
+    if (!orderId || typeof orderId !== 'string' || orderId.length > 128 || orderId.includes('/')) return res.status(400).json({ error: 'Order ID is required.' });
 
     const db = getTrustedFirestore();
     const orderRef = db.collection('orders').doc(String(orderId));
     const orderDoc = await orderRef.get();
     if (!orderDoc.exists) return res.status(404).json({ error: 'Order not found.' });
     const order = orderDoc.data();
-    const ownsOrder = order.userId === req.user?.uid || (
-      order.userEmail && req.user?.email && String(order.userEmail).toLowerCase() === String(req.user.email).toLowerCase()
-    );
-    if (!req.isAdmin && !ownsOrder) return res.status(403).json({ error: 'You can only cancel your own order.' });
+    if (!req.isAdmin && !ownsOrder(order, req.user)) return res.status(403).json({ error: 'You can only cancel your own order.' });
     if (!req.isAdmin && String(order.status || 'Processing').toLowerCase() !== 'processing') {
       return res.status(409).json({ error: 'Only processing orders can be cancelled.' });
     }
@@ -3568,18 +3695,28 @@ app.post(['/api/orders/cancel', '/orders/cancel'], requireAuth, async (req, res)
     });
     return res.json({ success: true, orderId, status: 'Cancelled', stockRestored: !result.alreadyCancelled });
   } catch (error) {
-    console.error('Customer order cancellation error:', error);
-    return res.status(error.statusCode || 500).json({ error: error.message || 'Unable to cancel order.' });
+    return sendError(res, error, 'Customer order cancellation', 'Unable to cancel order.');
   }
 });
 
 // ─── Admin: Update Order Status (Trusted Backend Execution) ────────────────
+const ADMIN_ORDER_STATUSES = new Set(['Processing', 'Confirmed', 'Packed', 'Shipped', 'Out for Delivery', 'Delivered', 'Cancelled', 'Returned', 'Partially Returned', 'RTO']);
+const ADMIN_ORDER_EXTRA_FIELDS = new Set(['cancellationReason', 'cancelledBy', 'cancelledAt', 'waybill', 'courier', 'trackingUrl',
+  'shipmentStatus', 'deliveredAt', 'shippedAt', 'pickupScheduled', 'pickupAgentNotified', 'pickupAgentStatus', 'expectedDeliveryDate', 'adminNote']);
 app.post(['/api/admin/orders/update-status', '/admin/orders/update-status'], requireAdminAuth, async (req, res) => {
   try {
-    const { orderId, status, extraPayload } = req.body;
-    if (!orderId || !status) {
+    const { orderId, status, extraPayload: rawExtraPayload } = req.body || {};
+    if (!orderId || typeof orderId !== 'string' || orderId.length > 128 || orderId.includes('/') || !status) {
       return res.status(400).json({ error: 'Order ID and new status are required.' });
     }
+    if (!ADMIN_ORDER_STATUSES.has(status)) {
+      return res.status(422).json({ error: `Unsupported order status "${String(status).slice(0, 40)}".` });
+    }
+    // Only shipping/cancellation details may accompany a status change; the
+    // order's identity, items, prices and payment fields are never writable here.
+    const extraPayload = Object.fromEntries(Object.entries(rawExtraPayload && typeof rawExtraPayload === 'object' && !Array.isArray(rawExtraPayload) ? rawExtraPayload : {})
+      .filter(([key, value]) => ADMIN_ORDER_EXTRA_FIELDS.has(key) && (value === null || ['string', 'number', 'boolean'].includes(typeof value)))
+      .map(([key, value]) => [key, typeof value === 'string' ? value.slice(0, 500) : value]));
 
     const db = getTrustedFirestore();
     const orderRef = db.collection('orders').doc(orderId);
@@ -3587,6 +3724,10 @@ app.post(['/api/admin/orders/update-status', '/admin/orders/update-status'], req
 
     if (!orderDoc.exists) {
       return res.status(404).json({ error: `Order #${orderId} not found.` });
+    }
+    const order = orderDoc.data();
+    if (order.createdBy === 'admin-pos' || String(order.channel).toLowerCase() === 'pos' || /^(POS|EX)-/.test(orderId)) {
+      return res.status(409).json({ error: 'Select a website order for delivery updates.' });
     }
 
     if (status === 'Cancelled') {
@@ -3648,168 +3789,9 @@ app.post(['/api/admin/orders/update-status', '/admin/orders/update-status'], req
       shipmentStatus: updateFields.shipmentStatus
     });
   } catch (error) {
-    console.error('Update order status server error:', error);
-    res.status(500).json({ error: error.message || 'Failed to update order status.' });
+    return sendError(res, error, 'Update order status', 'Failed to update order status.');
   }
 });
-
-
-// ─── Exchange Workflow Backend Endpoints ────────────────────────────────────
-
-
-// 2. Admin: Reject Exchange Request
-app.post(['/api/exchanges/admin/reject', '/exchanges/admin/reject'], requireAdminAuth, async (req, res) => {
-  const { exchangeId, reason } = req.body;
-  if (!exchangeId || !reason) {
-    return res.status(400).json({ error: 'Exchange ID and rejection reason are required.' });
-  }
-
-  try {
-    const db = getTrustedFirestore();
-    const found = await findAdminExchangeDoc(db, exchangeId);
-    if (!found) {
-      return res.status(404).json({ error: `Exchange #${exchangeId} not found.` });
-    }
-
-    const { ref: exRef, data: exData } = found;
-    const history = Array.isArray(exData.history) ? exData.history : [];
-
-    const newHistoryEntry = {
-      status: 'REJECTED',
-      timestamp: new Date().toISOString(),
-      actor: req.user?.email || 'Admin',
-      note: `Rejected by Admin: ${reason}`
-    };
-
-    await exRef.update({
-      status: 'REJECTED',
-      rejectionReason: reason,
-      history: [...history, newHistoryEntry],
-      updatedAt: FieldValue.serverTimestamp()
-    });
-
-    if (exData.orderId) {
-      try {
-        await db.collection('orders').doc(exData.orderId).update({
-          latestExchangeStatus: 'REJECTED',
-          updatedAt: FieldValue.serverTimestamp()
-        });
-      } catch (orderErr) {
-        console.warn('Parent order update note:', orderErr.message);
-      }
-    }
-
-    console.log(`[ADMIN EXCHANGE] Exchange #${exchangeId} rejected by ${req.user?.email || 'Admin'}: ${reason}`);
-
-    res.json({
-      success: true,
-      exchangeId,
-      status: 'REJECTED',
-      message: 'Exchange rejected.'
-    });
-  } catch (error) {
-    console.error('Reject exchange server error:', error);
-    res.status(500).json({ error: error.message || 'Failed to reject exchange request.' });
-  }
-});
-
-// 3. Admin: Update Exchange Status
-app.post(['/api/exchanges/admin/update-status', '/exchanges/admin/update-status'], requireAdminAuth, async (req, res) => {
-  const { exchangeId, nextStatus, ...extraPayload } = req.body;
-  if (!exchangeId || !nextStatus) {
-    return res.status(400).json({ error: 'Exchange ID and new status are required.' });
-  }
-
-  try {
-    const db = getTrustedFirestore();
-    const found = await findAdminExchangeDoc(db, exchangeId);
-    if (!found) {
-      return res.status(404).json({ error: `Exchange #${exchangeId} not found.` });
-    }
-
-    const { ref: exRef, data: exData } = found;
-    const history = Array.isArray(exData.history) ? exData.history : [];
-
-    const newHistoryEntry = {
-      status: nextStatus,
-      timestamp: new Date().toISOString(),
-      actor: req.user?.email || 'Admin',
-      note: extraPayload.note || `Status updated to ${nextStatus}`
-    };
-
-    const updateFields = {
-      status: nextStatus,
-      ...extraPayload,
-      history: [...history, newHistoryEntry],
-      updatedAt: FieldValue.serverTimestamp()
-    };
-
-    await exRef.update(updateFields);
-
-    if (exData.orderId) {
-      try {
-        await db.collection('orders').doc(exData.orderId).update({
-          latestExchangeStatus: nextStatus,
-          updatedAt: FieldValue.serverTimestamp()
-        });
-      } catch (orderErr) {
-        console.warn('Parent order update note:', orderErr.message);
-      }
-    }
-
-    res.json({
-      success: true,
-      exchangeId,
-      status: nextStatus
-    });
-  } catch (error) {
-    console.error('Update exchange status server error:', error);
-    res.status(500).json({ error: error.message || 'Failed to update exchange status.' });
-  }
-});
-
-// 4. Admin: Retry Reverse Pickup
-app.post(['/api/exchanges/admin/retry-reverse-pickup', '/exchanges/admin/retry-reverse-pickup'], requireAdminAuth, async (req, res) => {
-  const { exchangeId } = req.body;
-  if (!exchangeId) return res.status(400).json({ error: 'Exchange ID is required.' });
-
-  try {
-    const db = getTrustedFirestore();
-    const found = await findAdminExchangeDoc(db, exchangeId);
-    if (!found) {
-      return res.status(404).json({ error: `Exchange #${exchangeId} not found.` });
-    }
-
-    const { ref: exRef, data: exData } = found;
-    const history = Array.isArray(exData.history) ? exData.history : [];
-    const newAwb = `DLH-REV-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
-
-    const newHistoryEntry = {
-      status: 'REVERSE_PICKUP_CREATED',
-      timestamp: new Date().toISOString(),
-      actor: req.user?.email || 'Admin',
-      note: `Reverse pickup scheduled with AWB ${newAwb}`
-    };
-
-    await exRef.update({
-      status: 'REVERSE_PICKUP_CREATED',
-      reversePickupAwb: newAwb,
-      history: [...history, newHistoryEntry],
-      updatedAt: FieldValue.serverTimestamp()
-    });
-
-    res.json({
-      success: true,
-      exchangeId,
-      reversePickupAwb: newAwb,
-      message: 'Reverse pickup scheduled successfully.'
-    });
-  } catch (error) {
-    console.error('Retry reverse pickup server error:', error);
-    res.status(500).json({ error: error.message || 'Failed to schedule reverse pickup.' });
-  }
-});
-
 
 
 // Guarantee clean JSON error responses for any unmatched API endpoints
@@ -3818,11 +3800,15 @@ app.all(['/api/*splat', '/api'], (req, res) => {
 });
 
 // Global Express Error Middleware to guarantee structured JSON errors
-app.use((err, req, res, _next) => {
-  console.error('Unhandled server error:', err);
-  res.status(err.status || 500).json({
-    error: err.message || 'An unexpected server error occurred.'
-  });
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  const status = Number(err?.status || err?.statusCode);
+  if (status >= 400 && status < 500) {
+    // Body-parser errors (malformed JSON, too large) are client errors.
+    return res.status(status).json({ error: status === 413 ? 'The request is too large.' : 'The request could not be processed.' });
+  }
+  console.error(`Unhandled server error on ${req.method} ${req.path}:`, err?.message || err);
+  res.status(500).json({ error: 'An unexpected server error occurred.' });
 });
 
 if (process.env.NODE_ENV !== 'test' && !process.env.VERCEL) {
