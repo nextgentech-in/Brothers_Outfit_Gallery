@@ -39,6 +39,8 @@ const CATEGORY_SIZES_MAP = {
   'POLO T-SHIRTS': ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', 'Free Size'],
   'JEANS': ['28', '30', '32', '34', '36', '38', '40', '42'],
   'TROUSERS': ['28', '30', '32', '34', '36', '38', '40', '42'],
+  'FORMAL PANT': ['28', '30', '32', '34', '36', '38', '40', '42'],
+  'TRACK PANT': ['S', 'M', 'L', 'XL', 'XXL', '3XL', '28', '30', '32', '34', '36', '38', '40'],
   'PYJAMA': ['S', 'M', 'L', 'XL', 'XXL', '3XL', '36', '38', '40', '42', '44', 'Free Size'],
   'SHORTS': ['28', '30', '32', '34', '36', '38', '40', '42'],
   'JACKETS': ['S', 'M', 'L', 'XL', 'XXL', '3XL'],
@@ -68,6 +70,8 @@ const SUB_CATEGORY_MAP = {
   'SHIRTS': ['CASUAL', 'FORMAL', 'PRINTED', 'LINEN', 'DENIM', 'OXFORD', 'MANDARIN COLLAR', 'HALF SLEEVE'],
   'JEANS': ['SKINNY', 'SLIM FIT', 'REGULAR', 'BAGGY', 'WIDE LEG', 'RIPPED', 'BOOTCUT', 'TAPERED', 'MOM FIT', 'STRAIGHT FIT', 'NARROW FIT'],
   'TROUSERS': ['CARGO', 'CHINO', 'JOGGER', 'FORMAL', 'PLEATED', 'STRAIGHT FIT', 'SLIM FIT'],
+  'FORMAL PANT': ['SLIM FIT', 'REGULAR FIT', 'STRAIGHT FIT', 'PLEATED', 'FLAT FRONT'],
+  'TRACK PANT': ['JOGGER', 'STRAIGHT', 'CUFFED', 'SIDE STRIPE', 'DRY FIT'],
   'PYJAMA': ['COTTON PYJAMA', 'LOUNGE PYJAMA', 'ALIGARHI PYJAMA', 'CHURIDAR PYJAMA'],
   'SHORTS': ['CARGO', 'CHINO', 'DENIM', 'SPORTS', 'CASUAL', 'BERMUDA', 'RUNNING'],
   'JACKETS': ['BOMBER', 'DENIM', 'PUFFER', 'WINDBREAKER', 'VARSITY', 'LEATHER', 'QUILTED'],
@@ -101,6 +105,8 @@ const COMMON_BATCH_SIZES = {
   'DEO': ['150ml', '200ml'],
   'JEANS': ['30', '32', '34', '36', '38'],
   'TROUSERS': ['30', '32', '34', '36', '38'],
+  'FORMAL PANT': ['30', '32', '34', '36', '38'],
+  'TRACK PANT': ['M', 'L', 'XL', 'XXL'],
   'SHORTS': ['30', '32', '34', '36', '38'],
   'SLIPPERS': ['7', '8', '9', '10', '11'],
   'WALLETS': ['Standard', 'Slim'],
@@ -119,6 +125,8 @@ const BASE_CATEGORIES = [
   'POLO T-SHIRTS',
   'JEANS',
   'TROUSERS',
+  'FORMAL PANT',
+  'TRACK PANT',
   'PYJAMA',
   'JACKETS',
   'HOODIES',
@@ -2960,7 +2968,7 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
                 </p>
               </div>
               <span style={{ padding: '4px 10px', background: '#f1f5f9', color: '#0f172a', borderRadius: '6px', fontSize: '12px', fontWeight: 700, border: '1px solid #cbd5e1' }}>
-                Mode: {formData.categoryId || 'SHIRTS'} ({(/perfume|attar|deo/i.test(formData.categoryId || '')) ? 'Volumes in ml' : ((formData.categoryId || '').toUpperCase() === 'JEANS' || (formData.categoryId || '').toUpperCase() === 'TROUSERS') ? 'Waist Inches' : 'Apparel / Standard'})
+                Mode: {formData.categoryId || 'SHIRTS'} ({(/perfume|attar|deo/i.test(formData.categoryId || '')) ? 'Volumes in ml' : ((formData.categoryId || '').toUpperCase() === 'JEANS' || (formData.categoryId || '').toUpperCase() === 'TROUSERS' || (formData.categoryId || '').toUpperCase() === 'FORMAL PANT') ? 'Waist Inches' : 'Apparel / Standard'})
               </span>
             </div>
 

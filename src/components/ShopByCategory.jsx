@@ -3,9 +3,9 @@ import { Link } from 'react-router-dom';
 import { getOptimizedImageSrcSet, optimizeImage } from '../utils/imageUtils';
 import './ShopByCategory.css';
 
-// Exact 21-category storefront priority order:
-// Desktop (>768px): All 21 categories in 1 horizontal row
-// Mobile (<=768px): 3 slides of 3x3 grid (9, 9, 3)
+// Storefront category priority order:
+// Desktop (>768px): all categories in 1 horizontal row
+// Mobile (<=768px): slides of a 3x3 grid (9, 9, 5)
 const CATEGORY_DISPLAY_ORDER = [
   'Kurta',
   'Kurta With Koti',
@@ -14,6 +14,8 @@ const CATEGORY_DISPLAY_ORDER = [
   'Polo T-Shirts',
   'Jeans',
   'Trousers',
+  'Formal Pant',
+  'Track Pant',
   'Pyjama',
   'Jackets',
   'Hoodies',
@@ -38,6 +40,8 @@ const CATEGORY_FALLBACK_IMAGES = {
   'Polo T-Shirts': '/images/category-rail/polo-tshirts-cutout.png',
   Jeans: '/images/category-rail/jeans-cutout.png',
   Trousers: '/images/category-rail/trousers-cutout.png',
+  'Formal Pant': '/images/category-rail/formal-pant-cutout.png',
+  'Track Pant': '/images/category-rail/track-pant-cutout.png',
   Pyjama: '/images/category-rail/pajamas-cutout.png',
   Jackets: '/images/category-rail/jackets-cutout.png',
   Hoodies: '/images/category-rail/hoodies-cutout.png',
@@ -111,14 +115,13 @@ export default function ShopByCategory() {
   const didSwipeRef = useRef(false);
   const wheelLockUntilRef = useRef(0);
 
-  const slides = useMemo(
-    () => [
-      CURATED_CATEGORIES.slice(0, SLIDE_SIZE),
-      CURATED_CATEGORIES.slice(SLIDE_SIZE, SLIDE_SIZE * 2),
-      CURATED_CATEGORIES.slice(SLIDE_SIZE * 2),
-    ],
-    []
-  );
+  const slides = useMemo(() => {
+    const chunks = [];
+    for (let i = 0; i < CURATED_CATEGORIES.length; i += SLIDE_SIZE) {
+      chunks.push(CURATED_CATEGORIES.slice(i, i + SLIDE_SIZE));
+    }
+    return chunks;
+  }, []);
 
   const totalSlides = slides.length;
   const isPaused = isHovered || isFocused || isInteracting || isPageHidden;
@@ -201,7 +204,7 @@ export default function ShopByCategory() {
 
   // Infinite 2-second auto-advance:
   // Mobile: 3-slide carousel (Slide 1 -> Slide 2 -> Slide 3 -> Slide 1)
-  // Desktop: 1-row horizontal rail scrolling smoothly across all 21 categories and wrapping cleanly
+  // Desktop: 1-row horizontal rail scrolling smoothly across all categories and wrapping cleanly
   useEffect(() => {
     if (isPaused || prefersReducedMotion) {
       return undefined;
@@ -563,7 +566,7 @@ export default function ShopByCategory() {
             </div>
           </div>
         ) : (
-          /* Desktop: All 21 categories in 1 horizontal scrolling row */
+          /* Desktop: All categories in 1 horizontal scrolling row */
           <div
             ref={desktopRailRef}
             className={`sbc-grid sbc-desktop-rail${isAnimatingDesktop ? ' sbc-rail--animating' : ''}`}
