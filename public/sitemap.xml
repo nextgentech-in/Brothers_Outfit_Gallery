@@ -82,6 +82,24 @@
     <priority>0.75</priority>
   </url>
   <url>
+    <loc>https://www.brothersoutfitgallery.com/shop?category=FULL%20SLEEVE%20T%20SHIRT</loc>
+    <lastmod>2026-12-16</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://www.brothersoutfitgallery.com/shop?category=FULL%20SLEEVE%20POLO%20T%20SHIRT</loc>
+    <lastmod>2026-12-16</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://www.brothersoutfitgallery.com/shop?category=HANDKERCHIEF</loc>
+    <lastmod>2026-12-16</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.75</priority>
+  </url>
+  <url>
     <loc>https://www.brothersoutfitgallery.com/shop?category=Perfumes</loc>
     <lastmod>2026-09-30</lastmod>
     <changefreq>weekly</changefreq>

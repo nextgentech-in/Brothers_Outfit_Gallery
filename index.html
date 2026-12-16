@@ -151,10 +151,23 @@
     </div>
     <script>
       window.__SPLASH_START__ = Date.now();
-      if (window.location.pathname.indexOf('/admin') === 0) {
+      (function () {
         var el = document.getElementById('app-splash-loader');
-        if (el && el.parentNode) el.parentNode.removeChild(el);
-      }
+        if (!el) return;
+        if (window.location.pathname.indexOf('/admin') === 0) {
+          if (el.parentNode) el.parentNode.removeChild(el);
+          return;
+        }
+        window.setTimeout(function () {
+          var stale = document.getElementById('app-splash-loader');
+          if (stale) {
+            stale.classList.add('brand-loader--exiting');
+            window.setTimeout(function () {
+              if (stale.parentNode) stale.parentNode.removeChild(stale);
+            }, 450);
+          }
+        }, 4000);
+      })();
     </script>
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>

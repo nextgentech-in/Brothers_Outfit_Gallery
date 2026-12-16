@@ -9,13 +9,15 @@ import { normalizeToStandardColor } from '../data/colorMaster.js';
 import SEO from '../components/common/SEO';
 import './ShopPage.css';
 
-const CATEGORIES = ['All', 'KURTA', 'KURTA WITH KOTI', 'SHIRTS', 'T-SHIRTS', 'POLO T-SHIRTS', 'JEANS', 'TROUSERS', 'FORMAL PANT', 'TRACK PANT', 'PYJAMA', 'JACKETS', 'HOODIES', 'SHORTS', 'SLIPPERS', 'WALLETS', 'BELTS', 'SUNGLASSES', 'CAPS', 'UNDERGARMENTS', 'SOCKS', 'PERFUMES', 'ATTAR', 'DEO', 'VEST', 'UNDERWEAR', 'WATCHES'];
+const CATEGORIES = ['All', 'KURTA', 'KURTA WITH KOTI', 'SHIRTS', 'T-SHIRTS', 'POLO T-SHIRTS', 'FULL SLEEVE T SHIRT', 'FULL SLEEVE POLO T SHIRT', 'JEANS', 'TROUSERS', 'FORMAL PANT', 'TRACK PANT', 'PYJAMA', 'JACKETS', 'HOODIES', 'SHORTS', 'SLIPPERS', 'WALLETS', 'BELTS', 'SUNGLASSES', 'CAPS', 'UNDERGARMENTS', 'SOCKS', 'HANDKERCHIEF', 'PERFUMES', 'ATTAR', 'DEO', 'VEST', 'UNDERWEAR', 'WATCHES'];
 
 const SUB_CATEGORIES = {
   'KURTA': ['All', 'LAKHNAVI KURTA', 'PRINTED KURTA', 'DAMAN WORK KURTA', 'PLAIN KURTA', 'KACHI WORK KURTA', 'BANDHANI KURTA', 'KOTI KURTA', 'EMBROIDERY KURTA'],
   'KURTA WITH KOTI': ['All', 'KOTI KURTA', 'NEHRU JACKET SET', 'FESTIVE KURTA SET'],
   'T-SHIRTS': ['All', 'OVERSIZED', 'REGULAR FIT', 'SLIM FIT', 'POLO', 'GRAPHIC', 'DROP SHOULDER', 'ACID WASH', 'HENLEY', 'FULL SLEEVE', 'FULL SLEEVE COLLAR'],
   'POLO T-SHIRTS': ['All', 'CLASSIC POLO', 'PIQUE POLO', 'KNIT POLO', 'ZIPPER POLO', 'TIPPING POLO', 'FULL SLEEVE POLO'],
+  'FULL SLEEVE T SHIRT': ['All', 'OVERSIZED', 'REGULAR FIT', 'SLIM FIT', 'HENLEY', 'GRAPHIC', 'SOLID'],
+  'FULL SLEEVE POLO T SHIRT': ['All', 'CLASSIC POLO', 'PIQUE POLO', 'KNIT POLO', 'ZIPPER POLO', 'TIPPING POLO'],
   'SHIRTS': ['All', 'CASUAL', 'FORMAL', 'PRINTED', 'LINEN', 'DENIM', 'OXFORD', 'MANDARIN COLLAR', 'HALF SLEEVE'],
   'JEANS': ['All', 'SKINNY', 'SLIM FIT', 'REGULAR', 'BAGGY', 'WIDE LEG', 'RIPPED', 'BOOTCUT', 'TAPERED'],
   'TROUSERS': ['All', 'CARGO', 'CHINO', 'JOGGER', 'FORMAL', 'PLEATED', 'STRAIGHT FIT', 'SLIM FIT'],
@@ -29,6 +31,7 @@ const SUB_CATEGORIES = {
   'UNDERWEAR': ['All', 'LONG TRUNK', 'MINI TRUNK', 'BRIEF'],
   'UNDERGARMENTS': ['All', 'LONG TRUNK', 'MINI TRUNK', 'BRIEF', 'VEST'],
   'SOCKS': ['All', 'CREW SOCKS', 'ANKLE SOCKS', 'NO-SHOW SOCKS', 'FORMAL SOCKS'],
+  'HANDKERCHIEF': ['All', 'COTTON', 'CHECKED', 'SOLID', 'PACK OF 3', 'PACK OF 6'],
   'SLIPPERS': ['All', 'SLIDES', 'FLIP FLOPS', 'SPORTS', 'CASUAL', 'PLATFORM', 'MEMORY FOAM'],
   'PERFUMES': ['All', 'EAU DE PARFUM', 'EAU DE TOILETTE', 'BODY SPRAY', 'APPAREL SPRAY', 'ATTAR', 'AIR FRESHENER', 'ROOM FRESHENER'],
   'ATTAR': ['All', 'ROLL-ON ATTAR', 'OUD ATTAR', 'FLORAL ATTAR', 'MUSK ATTAR'],
@@ -217,6 +220,15 @@ export default function ShopPage() {
         }
         if (catLower === 'polo t-shirts') {
           return pCat === 'polo t-shirts' || pCatId === 'polo t-shirts' || pCat === 'polo' || pCatId === 'polo' || pSub.includes('polo');
+        }
+        if (catLower === 'full sleeve t shirt') {
+          return pCat === 'full sleeve t shirt' || pCatId === 'full sleeve t shirt' || pCat === 'full sleeve t-shirt' || pCatId === 'full sleeve t-shirt';
+        }
+        if (catLower === 'full sleeve polo t shirt') {
+          return pCat === 'full sleeve polo t shirt' || pCatId === 'full sleeve polo t shirt' || pCat === 'full sleeve polo t-shirt' || pCatId === 'full sleeve polo t-shirt';
+        }
+        if (catLower === 'handkerchief') {
+          return pCat === 'handkerchief' || pCatId === 'handkerchief' || pCat === 'handkerchiefs' || pCatId === 'handkerchiefs' || pCat === 'hanky' || pCatId === 'hanky';
         }
         if (catLower === 'pyjama') {
           return [pCat, pCatId].some(c => normalizeCategoryName(c).toLowerCase() === 'pyjama') || normalizeCategoryName(pSub).toLowerCase().includes('pyjama');

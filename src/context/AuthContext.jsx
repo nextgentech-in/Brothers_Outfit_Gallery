@@ -121,19 +121,28 @@ export function AuthProvider({ children }) {
     }
   };
 
+  function requireConfiguredAuth() {
+    if (!auth) {
+      throw new Error('Firebase Auth is not configured. Set VITE_FIREBASE_API_KEY in .env to enable sign-in.');
+    }
+    return auth;
+  }
+
   function signup(email, password) {
-    return createUserWithEmailAndPassword(auth, email, password);
+    return createUserWithEmailAndPassword(requireConfiguredAuth(), email, password);
   }
 
   function login(email, password) {
-    return signInWithEmailAndPassword(auth, email, password);
+    return signInWithEmailAndPassword(requireConfiguredAuth(), email, password);
   }
 
   function logout() {
+    if (!auth) return Promise.resolve();
     return signOut(auth);
   }
 
   async function startPhoneSignIn(phone, recaptchaContainerId) {
+    const activeAuth = requireConfiguredAuth();
     const phoneNumber = toIndianE164(phone);
     const container = document.getElementById(recaptchaContainerId);
     if (!container) throw new Error('Phone verification is not ready. Please try again.');
@@ -145,13 +154,13 @@ export function AuthProvider({ children }) {
     }
     container.replaceChildren();
 
-    phoneRecaptchaVerifier = new RecaptchaVerifier(auth, recaptchaContainerId, {
+    phoneRecaptchaVerifier = new RecaptchaVerifier(activeAuth, recaptchaContainerId, {
       size: 'invisible'
     });
 
     try {
       await phoneRecaptchaVerifier.render();
-      return await signInWithPhoneNumber(auth, phoneNumber, phoneRecaptchaVerifier);
+      return await signInWithPhoneNumber(activeAuth, phoneNumber, phoneRecaptchaVerifier);
     } catch (error) {
       phoneRecaptchaVerifier.clear();
       phoneRecaptchaVerifier = null;
@@ -184,6 +193,13 @@ export function AuthProvider({ children }) {
   }
 
   useEffect(() => {
+    if (!auth) {
+      setCurrentUser(null);
+      setUserProfile(null);
+      setLoading(false);
+      return undefined;
+    }
+
     // Safety timer: Never block rendering on blank screen for more than 1.5s
     const safetyTimer = setTimeout(() => {
       setLoading(false);
@@ -208,7 +224,7 @@ export function AuthProvider({ children }) {
   }, []);
 
   const resetPassword = (email) => {
-    return sendPasswordResetEmail(auth, email);
+    return sendPasswordResetEmail(requireConfiguredAuth(), email);
   };
 
   const value = {

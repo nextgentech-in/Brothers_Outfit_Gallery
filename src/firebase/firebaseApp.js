@@ -4,6 +4,7 @@ import { getApp, getApps, initializeApp } from 'firebase/app';
 // deployment environment (never in source) so it can be rotated and
 // domain/API restricted. vite.config.js refuses to build without it.
 const firebaseApiKey = import.meta.env.VITE_FIREBASE_API_KEY;
+export const hasFirebaseApiKey = Boolean(String(firebaseApiKey || '').trim());
 
 const rawAuthDomain = import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'brothersoutfitgallary.firebaseapp.com';
 const rawProjectId = import.meta.env.VITE_FIREBASE_PROJECT_ID || 'brothersoutfitgallary';

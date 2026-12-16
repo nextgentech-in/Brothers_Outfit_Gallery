@@ -3,7 +3,12 @@ import { useNavigate } from 'react-router-dom';
 import { useCart } from '../../context/CartContext';
 import { useAuth } from '../../context/AuthContext';
 import { checkPincodeServiceability } from '../../services/delhiveryService';
-import { isClothingProduct, getAvailableProductSizes, getAvailableStock } from '../../utils/productUtils';
+import {
+  isClothingProduct,
+  getAvailableProductSizes,
+  getAvailableStock,
+  resolveProductDetailRows
+} from '../../utils/productUtils';
 import { useWishlist } from '../../context/WishlistContext';
 import SizeGuideModal from '../common/SizeGuideModal';
 import { flyProductToCart } from '../../utils/cartFlyAnimation';
@@ -715,12 +720,11 @@ export default function ProductInfo({ product, onColorChange, offersConfig }) {
           <summary>Product Details</summary>
           <div className="accordion-content">
             <ul style={{ margin: 0, paddingLeft: '20px' }}>
-              {product.gsl && <li><strong>GSL:</strong> {product.gsl}</li>}
-              {product.subCategory && <li><strong>Type:</strong> {product.subCategory}</li>}
-              <li>Fabric: 100% Premium Material</li>
-              <li>Fit: Modern Classic</li>
-              <li>Pattern: Solid</li>
-              <li>Country of Origin: India</li>
+              {resolveProductDetailRows(product).map((row, idx) => (
+                <li key={`${row.label || 'detail'}-${idx}`}>
+                  {row.label ? <><strong>{row.label}:</strong> {row.value}</> : row.value}
+                </li>
+              ))}
             </ul>
           </div>
         </details>

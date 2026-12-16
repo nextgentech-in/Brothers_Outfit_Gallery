@@ -277,6 +277,7 @@ const SIZE_CHARTS = {
       { title: 'Caps', desc: 'Adjustable snapback / buckle strap. Free size, fits head circumference 54–60 cm.' },
       { title: 'Sunglasses', desc: 'Lightweight frames with UV400 protection, sized for a universal fit.' },
       { title: 'Wallets', desc: 'Fits Indian currency notes flat and holds up to 8 cards without bulk.' },
+      { title: 'Handkerchiefs', desc: 'Soft 100% cotton pocket handkerchiefs in classic standard dimensions.' },
       { title: 'Watches', desc: 'Straps are adjustable and fit wrists from roughly 15 to 21 cm.' },
     ],
   },
@@ -306,7 +307,7 @@ export function detectSizeChart(category = '', name = '') {
     if (/perfume|fragrance|attar|deo/.test(c)) return 'perfumes';
     if (/slipper|shoe|sneaker|footwear|sandal|loafer|flip/.test(c)) return 'footwear';
     if (/belt/.test(c)) return 'belts';
-    if (/wallet|watch|cap\b|caps|sunglass|goggle|accessor/.test(c)) return 'accessories';
+    if (/wallet|watch|cap\b|caps|sunglass|goggle|handkerchief|hanky|accessor/.test(c)) return 'accessories';
     if (/kurta|ethnic|sherwani|festive|traditional/.test(c)) return 'kurta';
     if (/short(s)?\b|bermuda/.test(c) && !/shirt/.test(c)) return 'shorts';
     if (/jean|trouser|pant|denim|cargo|jogger|chino|bottom/.test(c)) return 'jeans';

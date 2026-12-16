@@ -12,9 +12,9 @@ export function isClothingProduct(product) {
   const category = (product.categoryId || product.category || '').toLowerCase();
   const name = (product.name || '').toLowerCase();
 
-  // Non-clothing category keywords (Accessories, Watches, Belts, Sunglasses, Wallets, Perfumes, Attar, Deo, Slippers, Socks, Bags, Caps)
+  // Non-clothing category keywords (Accessories, Watches, Belts, Sunglasses, Wallets, Handkerchiefs, Perfumes, Attar, Deo, Slippers, Socks, Bags, Caps)
   const nonClothingKeywords = [
-    'accessori', 'watch', 'belt', 'cap', 'sunglass', 'wallet',
+    'accessori', 'watch', 'belt', 'cap', 'sunglass', 'wallet', 'handkerchief', 'hanky',
     'perfume', 'attar', 'deo', 'bag', 'jewel', 'goggle', 'fragrance', 'tie', 'slipper', 'sock'
   ];
 
@@ -259,6 +259,100 @@ export function getMissingWebsitePublishFields(product, { requireDescription = f
     if (!desc) missing.push('Product Description');
   }
   return missing;
+}
+
+export const DEFAULT_PRODUCT_DETAILS = {
+  fabric: '100% Premium Material',
+  fit: 'Modern Classic',
+  pattern: 'Solid',
+  countryOfOrigin: 'India',
+};
+
+export const EMPTY_PRODUCT_DETAILS = {
+  useCustom: false,
+  fabric: '',
+  fit: '',
+  pattern: '',
+  countryOfOrigin: '',
+  customLines: [],
+};
+
+/**
+ * Normalize admin-entered product details for storage and form state.
+ */
+export function sanitizeProductDetails(raw) {
+  if (!raw || typeof raw !== 'object') return { ...EMPTY_PRODUCT_DETAILS };
+  const useCustom = Boolean(raw.useCustom);
+  const fabric = String(raw.fabric ?? '').trim();
+  const fit = String(raw.fit ?? '').trim();
+  const pattern = String(raw.pattern ?? '').trim();
+  const countryOfOrigin = String(raw.countryOfOrigin ?? '').trim();
+  const customLines = Array.isArray(raw.customLines)
+    ? raw.customLines.map(line => String(line || '').trim()).filter(Boolean)
+    : String(raw.extraDetails ?? '')
+        .split('\n')
+        .map(line => line.trim())
+        .filter(Boolean);
+
+  return {
+    useCustom,
+    fabric,
+    fit,
+    pattern,
+    countryOfOrigin,
+    customLines,
+  };
+}
+
+/**
+ * Resolve the list of rows displayed in the Product Details accordion.
+ * Falls back to the standard storefront defaults unless custom details are enabled.
+ */
+export function resolveProductDetailRows(product) {
+  const rows = [];
+  if (product?.gsl) rows.push({ label: 'GSL', value: String(product.gsl).trim() });
+  if (product?.subCategory) rows.push({ label: 'Type', value: String(product.subCategory).trim() });
+
+  const details = sanitizeProductDetails(product?.productDetails);
+  if (!details.useCustom) {
+    rows.push(
+      { label: 'Fabric', value: DEFAULT_PRODUCT_DETAILS.fabric },
+      { label: 'Fit', value: DEFAULT_PRODUCT_DETAILS.fit },
+      { label: 'Pattern', value: DEFAULT_PRODUCT_DETAILS.pattern },
+      { label: 'Country of Origin', value: DEFAULT_PRODUCT_DETAILS.countryOfOrigin },
+    );
+    return rows;
+  }
+
+  const customRows = [];
+  if (details.fabric) customRows.push({ label: 'Fabric', value: details.fabric });
+  if (details.fit) customRows.push({ label: 'Fit', value: details.fit });
+  if (details.pattern) customRows.push({ label: 'Pattern', value: details.pattern });
+  if (details.countryOfOrigin) customRows.push({ label: 'Country of Origin', value: details.countryOfOrigin });
+
+  for (const line of details.customLines) {
+    const colonIdx = line.indexOf(':');
+    if (colonIdx > 0) {
+      const label = line.slice(0, colonIdx).trim();
+      const value = line.slice(colonIdx + 1).trim();
+      if (label && value) {
+        customRows.push({ label, value });
+        continue;
+      }
+    }
+    customRows.push({ label: '', value: line });
+  }
+
+  if (customRows.length === 0 && rows.length === 0) {
+    return [
+      { label: 'Fabric', value: DEFAULT_PRODUCT_DETAILS.fabric },
+      { label: 'Fit', value: DEFAULT_PRODUCT_DETAILS.fit },
+      { label: 'Pattern', value: DEFAULT_PRODUCT_DETAILS.pattern },
+      { label: 'Country of Origin', value: DEFAULT_PRODUCT_DETAILS.countryOfOrigin },
+    ];
+  }
+
+  return [...rows, ...customRows];
 }
 
 

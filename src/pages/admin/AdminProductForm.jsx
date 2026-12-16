@@ -16,7 +16,11 @@ import {
 import {
   PRODUCT_DISPLAY_MODE,
   getProductDisplayMode,
-  getMissingWebsitePublishFields
+  getMissingWebsitePublishFields,
+  DEFAULT_PRODUCT_DETAILS,
+  EMPTY_PRODUCT_DETAILS,
+  sanitizeProductDetails,
+  resolveProductDetailRows
 } from '../../utils/productUtils';
 import { useAdminUI } from '../../context/AdminUIContext';
 import { invalidateProductCache } from '../../services/productService';
@@ -37,6 +41,8 @@ const CATEGORY_SIZES_MAP = {
   'SHIRTS': ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL', '5XL', '6XL'],
   'T-SHIRTS': ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', 'Free Size'],
   'POLO T-SHIRTS': ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', 'Free Size'],
+  'FULL SLEEVE T SHIRT': ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', 'Free Size'],
+  'FULL SLEEVE POLO T SHIRT': ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', 'Free Size'],
   'JEANS': ['28', '30', '32', '34', '36', '38', '40', '42'],
   'TROUSERS': ['28', '30', '32', '34', '36', '38', '40', '42'],
   'FORMAL PANT': ['28', '30', '32', '34', '36', '38', '40', '42'],
@@ -50,6 +56,7 @@ const CATEGORY_SIZES_MAP = {
   'UNDERWEAR': ['S', 'M', 'L', 'XL', 'XXL', '3XL', '75cm', '80cm', '85cm', '90cm', '95cm', '100cm', '105cm', '110cm', '28', '30', '32', '34', '36', '38', '40'],
   'UNDERGARMENTS': ['S', 'M', 'L', 'XL', 'XXL', '3XL', '75cm', '80cm', '85cm', '90cm', '95cm', '100cm', '105cm', '110cm', '28', '30', '32', '34', '36', '38', '40'],
   'SOCKS': ['Free Size', 'Regular (6-10)', 'Large (9-12)', 'Pack of 3', 'Pack of 5'],
+  'HANDKERCHIEF': ['Free Size', 'Standard', 'Pack of 3', 'Pack of 6', 'Pack of 12'],
   'PERFUMES': ['10ml', '20ml', '30ml', '50ml', '75ml', '100ml', '120ml', '150ml', '200ml'],
   'ATTAR': ['3ml', '6ml', '10ml', '12ml', '20ml', '30ml'],
   'DEO': ['100ml', '150ml', '200ml', '250ml'],
@@ -67,6 +74,8 @@ const SUB_CATEGORY_MAP = {
   'KURTA WITH KOTI': ['KOTI KURTA', 'NEHRU JACKET SET', 'FESTIVE KURTA SET'],
   'T-SHIRTS': ['OVERSIZED', 'REGULAR FIT', 'SLIM FIT', 'POLO', 'GRAPHIC', 'DROP SHOULDER', 'ACID WASH', 'HENLEY', 'FULL SLEEVE', 'FULL SLEEVE COLLAR'],
   'POLO T-SHIRTS': ['CLASSIC POLO', 'PIQUE POLO', 'KNIT POLO', 'ZIPPER POLO', 'TIPPING POLO', 'FULL SLEEVE POLO'],
+  'FULL SLEEVE T SHIRT': ['OVERSIZED', 'REGULAR FIT', 'SLIM FIT', 'HENLEY', 'GRAPHIC', 'SOLID'],
+  'FULL SLEEVE POLO T SHIRT': ['CLASSIC POLO', 'PIQUE POLO', 'KNIT POLO', 'ZIPPER POLO', 'TIPPING POLO'],
   'SHIRTS': ['CASUAL', 'FORMAL', 'PRINTED', 'LINEN', 'DENIM', 'OXFORD', 'MANDARIN COLLAR', 'HALF SLEEVE'],
   'JEANS': ['SKINNY', 'SLIM FIT', 'REGULAR', 'BAGGY', 'WIDE LEG', 'RIPPED', 'BOOTCUT', 'TAPERED', 'MOM FIT', 'STRAIGHT FIT', 'NARROW FIT'],
   'TROUSERS': ['CARGO', 'CHINO', 'JOGGER', 'FORMAL', 'PLEATED', 'STRAIGHT FIT', 'SLIM FIT'],
@@ -81,6 +90,7 @@ const SUB_CATEGORY_MAP = {
   'UNDERWEAR': ['LONG TRUNK', 'MINI TRUNK', 'BRIEF'],
   'UNDERGARMENTS': ['LONG TRUNK', 'MINI TRUNK', 'BRIEF', 'VEST'],
   'SOCKS': ['CREW SOCKS', 'ANKLE SOCKS', 'NO-SHOW SOCKS', 'FORMAL SOCKS'],
+  'HANDKERCHIEF': ['COTTON', 'CHECKED', 'SOLID', 'PACK OF 3', 'PACK OF 6'],
   'SLIPPERS': ['SLIDES', 'FLIP FLOPS', 'SPORTS', 'CASUAL', 'PLATFORM', 'MEMORY FOAM'],
   'PERFUMES': ['EAU DE PARFUM', 'EAU DE TOILETTE', 'BODY SPRAY', 'APPAREL SPRAY', 'ATTAR', 'AIR FRESHENER', 'ROOM FRESHENER', 'DEODORANT', 'GIFT SET'],
   'ATTAR': ['ROLL-ON ATTAR', 'OUD ATTAR', 'FLORAL ATTAR', 'MUSK ATTAR'],
@@ -95,11 +105,14 @@ const SUB_CATEGORY_MAP = {
 const COMMON_BATCH_SIZES = {
   'KURTA': ['36', '38', '40', '42', '44', '46'],
   'KURTA WITH KOTI': ['36', '38', '40', '42', '44', '46'],
+  'FULL SLEEVE T SHIRT': ['S', 'M', 'L', 'XL', 'XXL'],
+  'FULL SLEEVE POLO T SHIRT': ['S', 'M', 'L', 'XL', 'XXL'],
   'PYJAMA': ['S', 'M', 'L', 'XL', 'XXL'],
   'VEST': ['S', 'M', 'L', 'XL', 'XXL'],
   'UNDERWEAR': ['S', 'M', 'L', 'XL', 'XXL'],
   'UNDERGARMENTS': ['S', 'M', 'L', 'XL', 'XXL'],
   'SOCKS': ['Free Size', 'Regular (6-10)', 'Pack of 3'],
+  'HANDKERCHIEF': ['Free Size', 'Pack of 3', 'Pack of 6'],
   'PERFUMES': ['30ml', '50ml', '100ml'],
   'ATTAR': ['6ml', '10ml', '12ml'],
   'DEO': ['150ml', '200ml'],
@@ -123,6 +136,8 @@ const BASE_CATEGORIES = [
   'SHIRTS',
   'T-SHIRTS',
   'POLO T-SHIRTS',
+  'FULL SLEEVE T SHIRT',
+  'FULL SLEEVE POLO T SHIRT',
   'JEANS',
   'TROUSERS',
   'FORMAL PANT',
@@ -138,6 +153,7 @@ const BASE_CATEGORIES = [
   'CAPS',
   'UNDERGARMENTS',
   'SOCKS',
+  'HANDKERCHIEF',
   'PERFUMES',
   'ATTAR',
   'DEO',
@@ -169,6 +185,28 @@ const SIZE_GUIDE_TEMPLATES = {
     ]
   },
   'POLO T-SHIRTS': {
+    columns: ['Size', 'Chest (in)', 'Length (in)', 'Shoulder (in)', 'Sleeve (in)'],
+    rows: [
+      ['S', '', '', '', ''],
+      ['M', '', '', '', ''],
+      ['L', '', '', '', ''],
+      ['XL', '', '', '', ''],
+      ['XXL', '', '', '', ''],
+      ['3XL', '', '', '', ''],
+    ]
+  },
+  'FULL SLEEVE T SHIRT': {
+    columns: ['Size', 'Chest (in)', 'Length (in)', 'Shoulder (in)', 'Sleeve (in)'],
+    rows: [
+      ['S', '', '', '', ''],
+      ['M', '', '', '', ''],
+      ['L', '', '', '', ''],
+      ['XL', '', '', '', ''],
+      ['XXL', '', '', '', ''],
+      ['3XL', '', '', '', ''],
+    ]
+  },
+  'FULL SLEEVE POLO T SHIRT': {
     columns: ['Size', 'Chest (in)', 'Length (in)', 'Shoulder (in)', 'Sleeve (in)'],
     rows: [
       ['S', '', '', '', ''],
@@ -425,6 +463,7 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
     isTrending: false,
     subCategory: '',
     gsl: '',
+    productDetails: { ...EMPTY_PRODUCT_DETAILS },
     sizeGuide: { enabled: false, unit: 'in', columns: [], rows: [] },
     offersConfig: {
       enabled: true,
@@ -621,6 +660,7 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
             variants: loadedVariants,
             colors: loadedColors,
             isTrending: data.isTrending !== undefined ? !!data.isTrending : false,
+            productDetails: sanitizeProductDetails(data.productDetails),
             sizeGuide: normalizeSizeGuideFromFirestore(data.sizeGuide),
             offersConfig: data.offersConfig ? {
               enabled: data.offersConfig.enabled !== false,
@@ -1733,6 +1773,7 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
         customOffers: sanitizedOffersConfig.useCustomOffers ? cleanOffersItems : [],
         offersTitle: sanitizedOffersConfig.title,
         sku: productSku,
+        productDetails: sanitizeProductDetails(formData.productDetails),
         sizeGuide: sanitizeSizeGuideForFirestore(formData.sizeGuide),
         mrp: mrp,
         salePrice: finalFrontPrice,
@@ -1825,6 +1866,7 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
           isTrending: false,
           subCategory: '',
           gsl: '',
+          productDetails: { ...EMPTY_PRODUCT_DETAILS },
           sizeGuide: { enabled: false, unit: 'in', columns: [], rows: [] },
         });
         setExistingImages([]);
@@ -2694,6 +2736,168 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
               <label>Short Description</label>
               <textarea name="shortDescription" value={formData.shortDescription} onChange={handleChange} rows="2"></textarea>
             </div>
+
+            {/* Product Details Editor */}
+            <div style={{ marginTop: '18px', padding: '16px', background: '#f8fafc', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                <div>
+                  <label style={{ margin: 0, fontWeight: 700, color: '#0f172a', fontSize: '14px' }}>
+                    Product Details (Storefront Accordion)
+                  </label>
+                  <p style={{ margin: '3px 0 0', fontSize: '12px', color: '#64748b' }}>
+                    Leave unchecked to show the standard default details. Enable to customize Fabric, Fit, Pattern, Origin, or add your own lines.
+                  </p>
+                </div>
+                <label className="admin-checkbox-param" style={{ margin: 0, fontWeight: 700, fontSize: '13px', color: '#0f172a' }}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(formData.productDetails?.useCustom)}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setFormData(prev => {
+                        const curr = sanitizeProductDetails(prev.productDetails);
+                        const hasAnyText = Boolean(
+                          curr.fabric || curr.fit || curr.pattern || curr.countryOfOrigin || curr.customLines.length > 0
+                        );
+                        return {
+                          ...prev,
+                          productDetails: {
+                            ...curr,
+                            useCustom: checked,
+                            ...(checked && !hasAnyText ? DEFAULT_PRODUCT_DETAILS : {}),
+                          }
+                        };
+                      });
+                    }}
+                  />
+                  Customize Product Details
+                </label>
+              </div>
+
+              {formData.productDetails?.useCustom && (
+                <div style={{ marginTop: '14px', paddingTop: '14px', borderTop: '1px solid #e2e8f0' }}>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '10px' }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormData(prev => ({
+                          ...prev,
+                          productDetails: {
+                            ...DEFAULT_PRODUCT_DETAILS,
+                            useCustom: true,
+                            customLines: [],
+                          }
+                        }));
+                      }}
+                      style={{ background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '6px', padding: '4px 10px', fontSize: '11.5px', fontWeight: 600, cursor: 'pointer', color: '#334155' }}
+                    >
+                      ↺ Reset to Default Values
+                    </button>
+                  </div>
+                  <div className="admin-form-row">
+                    <div className="admin-form-group">
+                      <label>Fabric / Material</label>
+                      <input
+                        type="text"
+                        placeholder={DEFAULT_PRODUCT_DETAILS.fabric}
+                        value={formData.productDetails?.fabric ?? ''}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setFormData(prev => ({
+                            ...prev,
+                            productDetails: { ...(prev.productDetails || EMPTY_PRODUCT_DETAILS), useCustom: true, fabric: val }
+                          }));
+                        }}
+                      />
+                    </div>
+                    <div className="admin-form-group">
+                      <label>Fit</label>
+                      <input
+                        type="text"
+                        placeholder={DEFAULT_PRODUCT_DETAILS.fit}
+                        value={formData.productDetails?.fit ?? ''}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setFormData(prev => ({
+                            ...prev,
+                            productDetails: { ...(prev.productDetails || EMPTY_PRODUCT_DETAILS), useCustom: true, fit: val }
+                          }));
+                        }}
+                      />
+                    </div>
+                  </div>
+                  <div className="admin-form-row">
+                    <div className="admin-form-group">
+                      <label>Pattern</label>
+                      <input
+                        type="text"
+                        placeholder={DEFAULT_PRODUCT_DETAILS.pattern}
+                        value={formData.productDetails?.pattern ?? ''}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setFormData(prev => ({
+                            ...prev,
+                            productDetails: { ...(prev.productDetails || EMPTY_PRODUCT_DETAILS), useCustom: true, pattern: val }
+                          }));
+                        }}
+                      />
+                    </div>
+                    <div className="admin-form-group">
+                      <label>Country of Origin</label>
+                      <input
+                        type="text"
+                        placeholder={DEFAULT_PRODUCT_DETAILS.countryOfOrigin}
+                        value={formData.productDetails?.countryOfOrigin ?? ''}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setFormData(prev => ({
+                            ...prev,
+                            productDetails: { ...(prev.productDetails || EMPTY_PRODUCT_DETAILS), useCustom: true, countryOfOrigin: val }
+                          }));
+                        }}
+                      />
+                    </div>
+                  </div>
+                  <div className="admin-form-group" style={{ marginBottom: 0 }}>
+                    <label>Additional Detail Lines (Optional — one per line, e.g. Sleeve: Full Sleeve)</label>
+                    <textarea
+                      rows="3"
+                      placeholder={'Neck: Polo Collar\nSleeve: Full Sleeve\nWash Care: Machine Wash Cold'}
+                      value={
+                        Array.isArray(formData.productDetails?.customLines)
+                          ? formData.productDetails.customLines.join('\n')
+                          : (formData.productDetails?.extraDetails || '')
+                      }
+                      onChange={(e) => {
+                        const lines = e.target.value.split('\n');
+                        setFormData(prev => ({
+                          ...prev,
+                          productDetails: {
+                            ...(prev.productDetails || EMPTY_PRODUCT_DETAILS),
+                            useCustom: true,
+                            customLines: lines,
+                          }
+                        }));
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Live Customer Preview */}
+              <div style={{ marginTop: '12px', padding: '10px 14px', background: '#ffffff', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
+                <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '6px' }}>
+                  Customer View ({formData.productDetails?.useCustom ? 'Custom' : 'Current Default'}):
+                </div>
+                <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '12.5px', color: '#334155', lineHeight: 1.6 }}>
+                  {resolveProductDetailRows(formData).map((row, idx) => (
+                    <li key={`${row.label || 'preview'}-${idx}`}>
+                      {row.label ? <><strong>{row.label}:</strong> {row.value}</> : row.value}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
           </section>
 
           {/* Pricing */}
@@ -3416,6 +3620,9 @@ export default function AdminProductForm({ modalProductId, isModal = false, onCl
                       <option value="Kurta">Kurta</option>
                       <option value="Shirts">Shirts</option>
                       <option value="T-Shirts">T-Shirts</option>
+                      <option value="POLO T-SHIRTS">Polo T-Shirts</option>
+                      <option value="FULL SLEEVE T SHIRT">FULL SLEEVE T SHIRT</option>
+                      <option value="FULL SLEEVE POLO T SHIRT">FULL SLEEVE POLO T SHIRT</option>
                       <option value="Jeans">Jeans</option>
                       <option value="Trousers">Trousers</option>
                       <option value="Shorts">Shorts</option>
