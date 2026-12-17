@@ -346,6 +346,20 @@
   padding: 5px 10px;
 }
 
+.shop-filters__size-group + .shop-filters__size-group {
+  margin-top: 8px;
+}
+
+.shop-filters__size-label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #777;
+}
+
 .shop-filters__clear {
   align-self: flex-end;
   border: none;

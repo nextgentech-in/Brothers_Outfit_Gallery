@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useRef } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useShop } from '../context/ShopContext';
 import { useCart } from '../context/CartContext';
@@ -59,7 +59,29 @@ const PRICE_RANGES = [
   { label: '₹1,000 – ₹2,000', min: 1000, max: 2000 },
   { label: '₹2,000+', min: 2000, max: Infinity },
 ];
-const SIZES = ['S', 'M', 'L', 'XL', 'XXL'];
+const LETTER_SIZES = ['S', 'M', 'L', 'XL', 'XXL', '3XL'];
+const WAIST_SIZES = ['28', '30', '32', '34', '36', '38', '40', '42'];
+const WAIST_SIZE_CATEGORIES = new Set(['JEANS', 'TROUSERS', 'FORMAL PANT', 'SHORTS']);
+const MIXED_SIZE_CATEGORIES = new Set(['TRACK PANT', 'PYJAMA']);
+
+// Which size chips make sense for the selected category: waist sizes for
+// bottoms, letter sizes for tops, both for "All" and mixed categories.
+const getSizeGroupsForCategory = (cat) => {
+  const key = String(cat || 'All').toUpperCase().trim();
+  if (WAIST_SIZE_CATEGORIES.has(key)) return [{ label: 'Waist', sizes: WAIST_SIZES }];
+  if (key === 'ALL' || MIXED_SIZE_CATEGORIES.has(key)) {
+    return [{ label: 'Tops', sizes: LETTER_SIZES }, { label: 'Waist', sizes: WAIST_SIZES }];
+  }
+  return [{ label: '', sizes: LETTER_SIZES }];
+};
+
+// "32W", "32 in", '32"' and "32" are all the same waist size; "xxxl" is 3XL.
+const normalizeSizeLabel = (size) => {
+  const s = String(size || '').toUpperCase().replace(/\s+/g, '');
+  if (s === 'XXXL') return '3XL';
+  const waist = s.match(/^(\d{2})(W|IN|INCH|INCHES|"|”)?$/);
+  return waist ? waist[1] : s;
+};
 const SHOP_FILTER_COLORS = [
   { id: 'black', name: 'Black', hex: '#000000' },
   { id: 'white', name: 'White', hex: '#FFFFFF' },
@@ -74,7 +96,6 @@ const SHOP_FILTER_COLORS = [
   { id: 'mustard', name: 'Mustard', hex: '#D97706' },
   { id: 'sage-green', name: 'Sage', hex: '#9CAEA9' }
 ];
-const COLORS = SHOP_FILTER_COLORS.map(c => c.name);
 const SORT_OPTIONS = [
   { label: 'Featured', value: 'featured' },
   { label: 'Newest', value: 'newest' },
@@ -87,10 +108,9 @@ export default function ShopPage() {
   const [searchParams] = useSearchParams();
   const {
     products, setProducts,
-    lastVisible, setLastVisible,
-    hasMore, setHasMore,
+    setHasMore,
     loading, setLoading,
-    loadingMore, setLoadingMore,
+    setLoadingMore,
     search, setSearch,
     category, setCategory,
     priceRange, setPriceRange,
@@ -201,6 +221,18 @@ export default function ShopPage() {
     setSubCategory('All');
   }, [category]);
 
+  const sizeGroups = useMemo(() => getSizeGroupsForCategory(category), [category]);
+
+  // Drop selected sizes the new category does not offer (e.g. "M" after switching to Jeans)
+  useEffect(() => {
+    if (!setSelectedSizes) return;
+    const offered = new Set(sizeGroups.flatMap(g => g.sizes));
+    setSelectedSizes(prev => {
+      const kept = (prev || []).filter(sz => offered.has(sz));
+      return kept.length === (prev || []).length ? prev : kept;
+    });
+  }, [sizeGroups, setSelectedSizes]);
+
   // Comprehensive catalog filtering for category, search, price ranges, sizes, colors, and sorting
   const filtered = useMemo(() => {
     let result = products.filter(isProductWebsiteVisible);
@@ -277,8 +309,8 @@ export default function ShopPage() {
     // Multi-Size Filter (matches against in-stock sizes only)
     if (selectedSizes && selectedSizes.length > 0) {
       result = result.filter(p => {
-        const pSizes = getProductSizes(p, true).map(s => s.toLowerCase());
-        return selectedSizes.some(sz => pSizes.includes(sz.toLowerCase()));
+        const pSizes = getProductSizes(p, true).map(normalizeSizeLabel);
+        return selectedSizes.some(sz => pSizes.includes(normalizeSizeLabel(sz)));
       });
     }
 
@@ -674,23 +706,28 @@ export default function ShopPage() {
               </button>
             )}
           </div>
-          <div className="shop-filters__options" role="group" aria-label="Filter by size">
-            {SIZES.map(size => {
-              const isActive = selectedSizes.includes(size);
-              return (
-                <button
-                  key={size}
-                  type="button"
-                  className={`shop-filters__chip shop-filters__chip--size ${isActive ? 'shop-filters__chip--active' : ''}`}
-                  onClick={() => toggleSize(size)}
-                  aria-pressed={isActive}
-                  aria-label={`Size ${size}`}
-                >
-                  {size} {isActive ? '✓' : ''}
-                </button>
-              );
-            })}
-          </div>
+          {sizeGroups.map(group => (
+            <div key={group.label || 'sizes'} className="shop-filters__size-group">
+              {sizeGroups.length > 1 && <span className="shop-filters__size-label">{group.label}</span>}
+              <div className="shop-filters__options" role="group" aria-label={group.label ? `Filter by ${group.label.toLowerCase()} size` : 'Filter by size'}>
+                {group.sizes.map(size => {
+                  const isActive = selectedSizes.includes(size);
+                  return (
+                    <button
+                      key={size}
+                      type="button"
+                      className={`shop-filters__chip shop-filters__chip--size ${isActive ? 'shop-filters__chip--active' : ''}`}
+                      onClick={() => toggleSize(size)}
+                      aria-pressed={isActive}
+                      aria-label={group.label === 'Waist' ? `Waist size ${size}` : `Size ${size}`}
+                    >
+                      {size} {isActive ? '✓' : ''}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
         </div>
 
         {/* Color */}

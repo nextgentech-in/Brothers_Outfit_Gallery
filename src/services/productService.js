@@ -87,11 +87,21 @@ export const invalidateProductCache = () => {
   } catch {}
 };
 
-export async function refreshExpiredReservations() {
-  if (typeof window === 'undefined') return;
-  try {
-    await fetch('/api/checkout/reservations/sweep', { cache: 'no-store', signal: AbortSignal.timeout(3000) });
-  } catch { /* Catalog reads remain available if the expiry service is unavailable. */ }
+// Holds expire on a minutes scale, so one sweep per tab every 30s is plenty.
+// Calls that arrive together (home page + catalog fetch) share one request.
+const SWEEP_MIN_INTERVAL_MS = 30_000;
+let sweepInFlight = null;
+let lastSweepAt = 0;
+
+export function refreshExpiredReservations() {
+  if (typeof window === 'undefined') return Promise.resolve();
+  if (sweepInFlight) return sweepInFlight;
+  if (Date.now() - lastSweepAt < SWEEP_MIN_INTERVAL_MS) return Promise.resolve();
+  lastSweepAt = Date.now();
+  sweepInFlight = fetch('/api/checkout/reservations/sweep', { cache: 'no-store', signal: AbortSignal.timeout(3000) })
+    .then(() => {}, () => { /* Catalog reads remain available if the expiry service is unavailable. */ })
+    .finally(() => { sweepInFlight = null; });
+  return sweepInFlight;
 }
 
 /**
