@@ -20,12 +20,13 @@ test('new clothing and accessory categories classify correctly for size selectio
 test('home ShopByCategory excludes the 8 removed categories and includes the 3 uppercase categories', () => {
   const homeCategories = fs.readFileSync(path.join(ROOT, 'src/components/ShopByCategory.jsx'), 'utf8');
 
-  for (const added of ['FULL SLEEVE T SHIRT', 'FULL SLEEVE POLO T SHIRT', 'HANDKERCHIEF']) {
+  for (const added of ['FULL SLEEVE T SHIRT', 'FULL SLEEVE POLO T SHIRT', 'HANDKERCHIEF', 'GOGGLES']) {
     assert.equal(homeCategories.includes(added), true, `ShopByCategory.jsx should include ${added}`);
   }
   for (const relImg of [
     'public/images/category-rail/full-sleeve-tshirt-cutout.png',
     'public/images/category-rail/full-sleeve-polo-tshirt-cutout.png',
+    'public/images/category-rail/sunglasses-cutout.png',
   ]) {
     const webPath = `/${relImg.replace(/^public\//, '')}`;
     assert.equal(homeCategories.includes(webPath), true, `ShopByCategory.jsx should reference ${webPath}`);
