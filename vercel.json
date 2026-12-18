@@ -1,5 +1,11 @@
 {
   "version": 2,
+  "functions": {
+    "api/index.js": { "includeFiles": "dist/index.html" }
+  },
+  "crons": [
+    { "path": "/api/jobs/release-reservations", "schedule": "0 2 * * *" }
+  ],
   "headers": [
     {
       "source": "/(.*)",
@@ -55,6 +61,8 @@
       "source": "/api/(.*)",
       "destination": "/api"
     },
+    { "source": "/sitemap.xml", "destination": "/api" },
+    { "source": "/product/:slug", "destination": "/api" },
     {
       "source": "/((?!assets/|images/|favicon|icons|.*\\..*).*)",
       "destination": "/index.html"

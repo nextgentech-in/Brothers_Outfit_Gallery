@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
-import { fetchAllActiveProducts, isProductInStock } from '../services/productService';
+import { fetchAllActiveProducts } from '../services/productService';
+import { isProductWebsiteVisible } from '../utils/productUtils';
 import ProductCard from '../components/ProductCard';
 import { useCart } from '../context/CartContext';
 import SEO from '../components/common/SEO';
@@ -10,12 +11,15 @@ const ACCESSORY_CATEGORIES = [
   { id: 'Watches', label: 'Watches' },
   { id: 'Belts', label: 'Belts' },
   { id: 'Sunglasses', label: 'Sunglasses' },
+  { id: 'Goggles', label: 'Goggles' },
   { id: 'Wallets', label: 'Wallets & Bags' },
   { id: 'Caps', label: 'Caps & Hats' },
+  { id: 'HANDKERCHIEF', label: 'Handkerchief' },
   { id: 'Perfumes', label: 'Perfumes' },
+  { id: 'ATTAR', label: 'ATTAR' },
 ];
 
-const ACCESSORY_CATEGORY_IDS = new Set(['accessories', 'watches', 'belts', 'sunglasses', 'wallets', 'caps', 'hats', 'perfumes', 'fragrances']);
+const ACCESSORY_CATEGORY_IDS = new Set(['accessories', 'watches', 'belts', 'sunglasses', 'goggles', 'wallets', 'caps', 'hats', 'handkerchief', 'handkerchiefs', 'hanky', 'perfumes', 'attar', 'fragrances']);
 const NON_ACCESSORY_KEYWORDS = ['kurta', 'shirt', 't-shirt', 'tshirt', 'jeans', 'trouser', 'pants', 'shorts', 'jacket', 'hoodie'];
 
 const isAccessoryProduct = (product) => {
@@ -29,7 +33,7 @@ const ACCESSORIES_SCHEMA = [
     "@context": "https://schema.org",
     "@type": "CollectionPage",
     "name": "Men's Accessories | Brother’s Outfit Gallery",
-    "description": "Discover curated men's fashion accessories including watches, leather belts, wallets, caps, sunglasses, and fragrances at Brother’s Outfit Gallery.",
+    "description": "Discover curated men's fashion accessories including watches, leather belts, wallets, caps, sunglasses, goggles, handkerchiefs, and fragrances at Brother’s Outfit Gallery.",
     "url": "https://www.brothersoutfitgallery.com/accessories"
   },
   {
@@ -64,7 +68,7 @@ export default function AccessoriesPage() {
       setLoading(true);
       try {
         const rawItems = await fetchAllActiveProducts();
-        const firestoreItems = rawItems.filter(p => p.active !== false && isProductInStock(p));
+        const firestoreItems = rawItems.filter(isProductWebsiteVisible);
 
         // Use the assigned category only. Name matching previously leaked Kurtas and
         // wallets into this page even when they belong to their own collections.
@@ -99,7 +103,7 @@ export default function AccessoriesPage() {
     <div className="accessories-page-wrapper">
       <SEO
         title="Men's Fashion Accessories - Watches, Belts & Fragrances | Brother’s Outfit Gallery"
-        description="Shop premium men's accessories at Brother’s Outfit Gallery in Himatnagar. Discover quality watches, leather belts, sunglasses, wallets, caps, and fragrances."
+        description="Shop premium men's accessories at Brother’s Outfit Gallery in Himatnagar. Discover quality watches, leather belts, sunglasses, goggles, wallets, caps, handkerchiefs, and fragrances."
         canonical="/accessories"
         schema={ACCESSORIES_SCHEMA}
       />
@@ -108,7 +112,7 @@ export default function AccessoriesPage() {
         <div className="accessories-hero-content">
           <span className="accessories-subtitle">FINEST DETAILS & ESSENTIALS</span>
           <h1>PREMIUM ACCESSORIES</h1>
-          <p>Elevate your everyday wardrobe with our curated selection of luxury watches, genuine leather belts, sunglasses, and fragrances.</p>
+          <p>Elevate your everyday wardrobe with our curated selection of luxury watches, genuine leather belts, sunglasses, goggles and fragrances.</p>
         </div>
       </div>
 

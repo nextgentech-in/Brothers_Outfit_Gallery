@@ -1,36 +1,56 @@
-import { useState, useMemo, useEffect, useRef } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useShop } from '../context/ShopContext';
 import { useCart } from '../context/CartContext';
-import { getShopProducts, isProductInStock } from '../services/productService';
+import { getShopProducts, subscribeToCatalog } from '../services/productService';
 import ProductCard from '../components/ProductCard';
-import { getProductSizes, getProductColors } from '../utils/productUtils';
+import { getProductSizes, getProductColors, isProductWebsiteVisible } from '../utils/productUtils';
 import { normalizeToStandardColor } from '../data/colorMaster.js';
 import SEO from '../components/common/SEO';
 import './ShopPage.css';
 
-const CATEGORIES = ['All', 'Kurta', 'T-Shirts', 'Shirts', 'Jeans', 'Trousers', 'Shorts', 'Jackets', 'Hoodies', 'Ethnic Wear', 'Vest', 'Underwear', 'Slippers', 'Perfumes', 'Caps', 'Sunglasses', 'Accessories', 'Watches', 'Wallets', 'Belts'];
+const CATEGORIES = ['All', 'KURTA', 'KURTA WITH KOTI', 'SHIRTS', 'T-SHIRTS', 'POLO T-SHIRTS', 'FULL SLEEVE T SHIRT', 'FULL SLEEVE POLO T SHIRT', 'JEANS', 'TROUSERS', 'FORMAL PANT', 'TRACK PANT', 'PYJAMA', 'JACKETS', 'HOODIES', 'SHORTS', 'SLIPPERS', 'WALLETS', 'BELTS', 'SUNGLASSES', 'GOGGLES', 'CAPS', 'UNDERGARMENTS', 'SOCKS', 'HANDKERCHIEF', 'PERFUMES', 'ATTAR', 'DEO', 'VEST', 'UNDERWEAR', 'WATCHES'];
 
 const SUB_CATEGORIES = {
-  'Kurta': ['All', 'Lakhnavi Kurta', 'Printed Kurta', 'Daman Work Kurta', 'Plain Kurta', 'Kachi Work Kurta', 'Bandhani Kurta', 'Koti Kurta', 'Embroidery Kurta'],
-  'T-Shirts': ['All', 'Oversized', 'Regular Fit', 'Slim Fit', 'Polo', 'Graphic', 'Drop Shoulder', 'Acid Wash', 'Henley', 'Full Sleeve', 'Full Sleeve Collar'],
-  'Shirts': ['All', 'Casual', 'Formal', 'Printed', 'Linen', 'Denim', 'Oxford', 'Mandarin Collar', 'Half Sleeve'],
-  'Jeans': ['All', 'Skinny', 'Slim Fit', 'Regular', 'Baggy', 'Wide Leg', 'Ripped', 'Bootcut', 'Tapered'],
-  'Trousers': ['All', 'Cargo', 'Chino', 'Jogger', 'Formal', 'Pleated', 'Straight Fit', 'Slim Fit'],
-  'Shorts': ['All', 'Cargo', 'Chino', 'Denim', 'Sports', 'Casual', 'Bermuda', 'Running'],
-  'Jackets': ['All', 'Bomber', 'Denim', 'Puffer', 'Windbreaker', 'Varsity', 'Leather', 'Quilted'],
-  'Hoodies': ['All', 'Pullover', 'Zip-Up', 'Cropped', 'Oversized', 'Sleeveless', 'Graphic'],
-  'Ethnic Wear': ['All', 'Kurta', 'Lakhnavi Kurta', 'Printed Kurta', 'Daman Work Kurta', 'Plain Kurta', 'Kachi Work Kurta', 'Bandhani Kurta', 'Koti Kurta', 'Embroidery Kurta', 'Sherwani', 'Pathani Suit', 'Nehru Jacket', 'Dhoti Set'],
-  'Vest': ['All', 'Plain', 'Lining', 'Coloring'],
-  'Underwear': ['All', 'Long Trunk', 'Mini Trunk', 'Brief'],
-  'Slippers': ['All', 'Slides', 'Flip Flops', 'Sports', 'Casual', 'Platform', 'Memory Foam'],
-  'Perfumes': ['All', 'Eau de Parfum', 'Eau de Toilette', 'Body Spray', 'Apparel Spray', 'Attar', 'Air Freshener', 'Room Freshener'],
-  'Caps': ['All', 'Baseball Cap', 'Snapback', 'Trucker Hat', 'Beanie', 'Bucket Hat', 'Visor', 'Dad Hat'],
-  'Sunglasses': ['All', 'Aviator', 'Wayfarer', 'Round', 'Square', 'Polarized', 'Clubmaster', 'Sport', 'Hexagonal'],
-  'Accessories': ['All', 'Cap', 'Belt', 'Sunglasses', 'Bracelet', 'Ring', 'Chain', 'Keychain'],
-  'Watches': ['All', 'Analog', 'Digital', 'Smart Watch', 'Chronograph'],
-  'Wallets': ['All', 'Bifold', 'Trifold', 'Card Holder', 'Money Clip'],
-  'Belts': ['All', 'Leather', 'Canvas', 'Reversible', 'Auto-Lock'],
+  'KURTA': ['All', 'LAKHNAVI KURTA', 'PRINTED KURTA', 'DAMAN WORK KURTA', 'PLAIN KURTA', 'KACHI WORK KURTA', 'BANDHANI KURTA', 'KOTI KURTA', 'EMBROIDERY KURTA'],
+  'KURTA WITH KOTI': ['All', 'KOTI KURTA', 'NEHRU JACKET SET', 'FESTIVE KURTA SET'],
+  'T-SHIRTS': ['All', 'OVERSIZED', 'REGULAR FIT', 'SLIM FIT', 'POLO', 'GRAPHIC', 'DROP SHOULDER', 'ACID WASH', 'HENLEY', 'FULL SLEEVE', 'FULL SLEEVE COLLAR'],
+  'POLO T-SHIRTS': ['All', 'CLASSIC POLO', 'PIQUE POLO', 'KNIT POLO', 'ZIPPER POLO', 'TIPPING POLO', 'FULL SLEEVE POLO'],
+  'FULL SLEEVE T SHIRT': ['All', 'OVERSIZED', 'REGULAR FIT', 'SLIM FIT', 'HENLEY', 'GRAPHIC', 'SOLID'],
+  'FULL SLEEVE POLO T SHIRT': ['All', 'CLASSIC POLO', 'PIQUE POLO', 'KNIT POLO', 'ZIPPER POLO', 'TIPPING POLO'],
+  'SHIRTS': ['All', 'CASUAL', 'FORMAL', 'PRINTED', 'LINEN', 'DENIM', 'OXFORD', 'MANDARIN COLLAR', 'HALF SLEEVE'],
+  'JEANS': ['All', 'SKINNY', 'SLIM FIT', 'REGULAR', 'BAGGY', 'WIDE LEG', 'RIPPED', 'BOOTCUT', 'TAPERED'],
+  'TROUSERS': ['All', 'CARGO', 'CHINO', 'JOGGER', 'FORMAL', 'PLEATED', 'STRAIGHT FIT', 'SLIM FIT'],
+  'FORMAL PANT': ['All', 'SLIM FIT', 'REGULAR FIT', 'STRAIGHT FIT', 'PLEATED', 'FLAT FRONT'],
+  'TRACK PANT': ['All', 'JOGGER', 'STRAIGHT', 'CUFFED', 'SIDE STRIPE', 'DRY FIT'],
+  'PYJAMA': ['All', 'COTTON PYJAMA', 'LOUNGE PYJAMA', 'ALIGARHI PYJAMA', 'CHURIDAR PYJAMA'],
+  'SHORTS': ['All', 'CARGO', 'CHINO', 'DENIM', 'SPORTS', 'CASUAL', 'BERMUDA', 'RUNNING'],
+  'JACKETS': ['All', 'BOMBER', 'DENIM', 'PUFFER', 'WINDBREAKER', 'VARSITY', 'LEATHER', 'QUILTED'],
+  'HOODIES': ['All', 'PULLOVER', 'ZIP-UP', 'CROPPED', 'OVERSIZED', 'SLEEVELESS', 'GRAPHIC'],
+  'VEST': ['All', 'PLAIN', 'LINING', 'COLORING'],
+  'UNDERWEAR': ['All', 'LONG TRUNK', 'MINI TRUNK', 'BRIEF'],
+  'UNDERGARMENTS': ['All', 'LONG TRUNK', 'MINI TRUNK', 'BRIEF', 'VEST'],
+  'SOCKS': ['All', 'CREW SOCKS', 'ANKLE SOCKS', 'NO-SHOW SOCKS', 'FORMAL SOCKS'],
+  'HANDKERCHIEF': ['All', 'COTTON', 'CHECKED', 'SOLID', 'PACK OF 3', 'PACK OF 6'],
+  'SLIPPERS': ['All', 'SLIDES', 'FLIP FLOPS', 'SPORTS', 'CASUAL', 'PLATFORM', 'MEMORY FOAM'],
+  'PERFUMES': ['All', 'EAU DE PARFUM', 'EAU DE TOILETTE', 'BODY SPRAY', 'APPAREL SPRAY', 'ATTAR', 'AIR FRESHENER', 'ROOM FRESHENER'],
+  'ATTAR': ['All', 'ROLL-ON ATTAR', 'OUD ATTAR', 'FLORAL ATTAR', 'MUSK ATTAR'],
+  'DEO': ['All', 'BODY SPRAY', 'DEODORANT', 'NO GAS DEO'],
+  'CAPS': ['All', 'BASEBALL CAP', 'SNAPBACK', 'TRUCKER HAT', 'BEANIE', 'BUCKET HAT', 'VISOR', 'DAD HAT'],
+  'SUNGLASSES': ['All', 'AVIATOR', 'WAYFARER', 'ROUND', 'SQUARE', 'POLARIZED', 'CLUBMASTER', 'SPORT', 'HEXAGONAL'],
+  'GOGGLES': ['All', 'RIDING', 'SPORTS', 'SWIMMING', 'SAFETY', 'NIGHT VISION', 'ANTI-GLARE', 'WRAPAROUND'],
+  'WATCHES': ['All', 'ANALOG', 'DIGITAL', 'SMART WATCH', 'CHRONOGRAPH'],
+  'WALLETS': ['All', 'BIFOLD', 'TRIFOLD', 'CARD HOLDER', 'MONEY CLIP'],
+  'BELTS': ['All', 'LEATHER', 'CANVAS', 'REVERSIBLE', 'AUTO-LOCK'],
+};
+
+// The store spells it PYJAMA. Older products and links may still say PAJAMA(S) or PYJAMAS.
+const normalizeCategoryName = (value) => String(value || '').replace(/\bp[ay]jamas?\b/gi, 'PYJAMA');
+
+const getSubCategoriesForCat = (cat) => {
+  if (!cat || cat.toLowerCase() === 'all') return ['All'];
+  const matchKey = Object.keys(SUB_CATEGORIES).find(k => k.toLowerCase() === cat.toLowerCase());
+  return matchKey ? SUB_CATEGORIES[matchKey] : ['All'];
 };
 
 const PRICE_RANGES = [
@@ -40,7 +60,29 @@ const PRICE_RANGES = [
   { label: '₹1,000 – ₹2,000', min: 1000, max: 2000 },
   { label: '₹2,000+', min: 2000, max: Infinity },
 ];
-const SIZES = ['S', 'M', 'L', 'XL', 'XXL'];
+const LETTER_SIZES = ['S', 'M', 'L', 'XL', 'XXL', '3XL'];
+const WAIST_SIZES = ['28', '30', '32', '34', '36', '38', '40', '42'];
+const WAIST_SIZE_CATEGORIES = new Set(['JEANS', 'TROUSERS', 'FORMAL PANT', 'SHORTS']);
+const MIXED_SIZE_CATEGORIES = new Set(['TRACK PANT', 'PYJAMA']);
+
+// Which size chips make sense for the selected category: waist sizes for
+// bottoms, letter sizes for tops, both for "All" and mixed categories.
+const getSizeGroupsForCategory = (cat) => {
+  const key = String(cat || 'All').toUpperCase().trim();
+  if (WAIST_SIZE_CATEGORIES.has(key)) return [{ label: 'Waist', sizes: WAIST_SIZES }];
+  if (key === 'ALL' || MIXED_SIZE_CATEGORIES.has(key)) {
+    return [{ label: 'Tops', sizes: LETTER_SIZES }, { label: 'Waist', sizes: WAIST_SIZES }];
+  }
+  return [{ label: '', sizes: LETTER_SIZES }];
+};
+
+// "32W", "32 in", '32"' and "32" are all the same waist size; "xxxl" is 3XL.
+const normalizeSizeLabel = (size) => {
+  const s = String(size || '').toUpperCase().replace(/\s+/g, '');
+  if (s === 'XXXL') return '3XL';
+  const waist = s.match(/^(\d{2})(W|IN|INCH|INCHES|"|”)?$/);
+  return waist ? waist[1] : s;
+};
 const SHOP_FILTER_COLORS = [
   { id: 'black', name: 'Black', hex: '#000000' },
   { id: 'white', name: 'White', hex: '#FFFFFF' },
@@ -55,7 +97,6 @@ const SHOP_FILTER_COLORS = [
   { id: 'mustard', name: 'Mustard', hex: '#D97706' },
   { id: 'sage-green', name: 'Sage', hex: '#9CAEA9' }
 ];
-const COLORS = SHOP_FILTER_COLORS.map(c => c.name);
 const SORT_OPTIONS = [
   { label: 'Featured', value: 'featured' },
   { label: 'Newest', value: 'newest' },
@@ -68,10 +109,9 @@ export default function ShopPage() {
   const [searchParams] = useSearchParams();
   const {
     products, setProducts,
-    lastVisible, setLastVisible,
-    hasMore, setHasMore,
+    setHasMore,
     loading, setLoading,
-    loadingMore, setLoadingMore,
+    setLoadingMore,
     search, setSearch,
     category, setCategory,
     priceRange, setPriceRange,
@@ -95,7 +135,8 @@ export default function ShopPage() {
     const urlSort = searchParams.get('sort');
 
     if (urlCategory) {
-      setCategory(prev => prev !== urlCategory ? urlCategory : prev);
+      const wanted = normalizeCategoryName(urlCategory);
+      setCategory(prev => prev !== wanted ? wanted : prev);
     }
     if (urlSearch) {
       setSearch(prev => prev !== urlSearch ? urlSearch : prev);
@@ -139,10 +180,11 @@ export default function ShopPage() {
     }
   };
 
-  // Initial load or restore position + SWR fresh inventory refresh
+  // Listen for POS inventory changes while the shop is open. Keep the cached
+  // initial render, but replace it with live Firebase snapshots as they arrive.
   useEffect(() => {
     if (products.length === 0) {
-      fetchProducts(true);
+      setLoading(true);
     } else {
       // Products already exist in context, restore scroll position smoothly
       const position = scrollPosition || 0;
@@ -152,9 +194,17 @@ export default function ShopPage() {
           behavior: 'instant'
         });
       });
-      // SWR background refresh to ensure newly out-of-stock sizes and products update smoothly
-      fetchProducts(false);
     }
+    return subscribeToCatalog((catalog) => {
+      setProducts(catalog.filter(isProductWebsiteVisible));
+      setHasMore(false);
+      setLoading(false);
+      setLoadingMore(false);
+    }, (error) => {
+      console.error('Live inventory updates unavailable:', error);
+      // Preserve the existing unordered-query fallback when the live query fails.
+      fetchProducts(true);
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -172,9 +222,21 @@ export default function ShopPage() {
     setSubCategory('All');
   }, [category]);
 
+  const sizeGroups = useMemo(() => getSizeGroupsForCategory(category), [category]);
+
+  // Drop selected sizes the new category does not offer (e.g. "M" after switching to Jeans)
+  useEffect(() => {
+    if (!setSelectedSizes) return;
+    const offered = new Set(sizeGroups.flatMap(g => g.sizes));
+    setSelectedSizes(prev => {
+      const kept = (prev || []).filter(sz => offered.has(sz));
+      return kept.length === (prev || []).length ? prev : kept;
+    });
+  }, [sizeGroups, setSelectedSizes]);
+
   // Comprehensive catalog filtering for category, search, price ranges, sizes, colors, and sorting
   const filtered = useMemo(() => {
-    let result = products.filter(p => p.active !== false && isProductInStock(p));
+    let result = products.filter(isProductWebsiteVisible);
 
     // Category Filter
     if (category && category !== 'All') {
@@ -186,6 +248,33 @@ export default function ShopPage() {
         if (catLower === 'kurta') {
           return pCat === 'kurta' || pCatId === 'kurta' || pSub.includes('kurta') || (pCat.includes('ethnic') && pSub.includes('kurta'));
         }
+        if (catLower === 'kurta with koti') {
+          return pCat === 'kurta with koti' || pCatId === 'kurta with koti' || pSub.includes('koti');
+        }
+        if (catLower === 'polo t-shirts') {
+          return pCat === 'polo t-shirts' || pCatId === 'polo t-shirts' || pCat === 'polo' || pCatId === 'polo' || pSub.includes('polo');
+        }
+        if (catLower === 'full sleeve t shirt') {
+          return pCat === 'full sleeve t shirt' || pCatId === 'full sleeve t shirt' || pCat === 'full sleeve t-shirt' || pCatId === 'full sleeve t-shirt';
+        }
+        if (catLower === 'full sleeve polo t shirt') {
+          return pCat === 'full sleeve polo t shirt' || pCatId === 'full sleeve polo t shirt' || pCat === 'full sleeve polo t-shirt' || pCatId === 'full sleeve polo t-shirt';
+        }
+        if (catLower === 'handkerchief') {
+          return pCat === 'handkerchief' || pCatId === 'handkerchief' || pCat === 'handkerchiefs' || pCatId === 'handkerchiefs' || pCat === 'hanky' || pCatId === 'hanky';
+        }
+        if (catLower === 'pyjama') {
+          return [pCat, pCatId].some(c => normalizeCategoryName(c).toLowerCase() === 'pyjama') || normalizeCategoryName(pSub).toLowerCase().includes('pyjama');
+        }
+        if (catLower === 'undergarments') {
+          return pCat === 'undergarments' || pCatId === 'undergarments' || pCat === 'underwear' || pCatId === 'underwear' || pCat === 'vest' || pCatId === 'vest';
+        }
+        if (catLower === 'attar') {
+          return pCat === 'attar' || pCatId === 'attar' || pSub.includes('attar');
+        }
+        if (catLower === 'deo') {
+          return pCat === 'deo' || pCatId === 'deo' || pCat === 'deodorant' || pCatId === 'deodorant' || pSub.includes('deo') || pSub.includes('body spray');
+        }
         return pCat === catLower || pCatId === catLower;
       });
     }
@@ -193,8 +282,8 @@ export default function ShopPage() {
     // Sub-Category Filter
     if (subCategory && subCategory !== 'All') {
       result = result.filter(p => {
-        const pSub = (p.subCategory || '').toLowerCase();
-        return pSub === subCategory.toLowerCase();
+        const pSub = normalizeCategoryName(p.subCategory).toLowerCase();
+        return pSub === normalizeCategoryName(subCategory).toLowerCase();
       });
     }
 
@@ -221,8 +310,8 @@ export default function ShopPage() {
     // Multi-Size Filter (matches against in-stock sizes only)
     if (selectedSizes && selectedSizes.length > 0) {
       result = result.filter(p => {
-        const pSizes = getProductSizes(p, true).map(s => s.toLowerCase());
-        return selectedSizes.some(sz => pSizes.includes(sz.toLowerCase()));
+        const pSizes = getProductSizes(p, true).map(normalizeSizeLabel);
+        return selectedSizes.some(sz => pSizes.includes(normalizeSizeLabel(sz)));
       });
     }
 
@@ -280,9 +369,9 @@ export default function ShopPage() {
   const displayCategories = useMemo(() => {
     const extra = new Set();
     products.forEach(p => {
-      const c = (p.category || p.categoryId || '').trim();
+      const c = normalizeCategoryName(p.category || p.categoryId || '').trim();
       if (c && !CATEGORIES.some(base => base.toLowerCase() === c.toLowerCase())) {
-        extra.add(c);
+        extra.add(c.toUpperCase());
       }
     });
     return [...CATEGORIES, ...Array.from(extra)];
@@ -290,12 +379,12 @@ export default function ShopPage() {
 
   const activeSubCategories = useMemo(() => {
     if (category === 'All') return null;
-    const baseSubs = SUB_CATEGORIES[category] || ['All'];
+    const baseSubs = getSubCategoriesForCat(category);
     const extraSubs = new Set(baseSubs);
     products.forEach(p => {
-      const pCat = (p.category || p.categoryId || '').trim().toLowerCase();
+      const pCat = normalizeCategoryName(p.category || p.categoryId || '').trim().toLowerCase();
       if (pCat === category.toLowerCase() && p.subCategory && typeof p.subCategory === 'string') {
-        const sub = p.subCategory.trim();
+        const sub = normalizeCategoryName(p.subCategory).trim().toUpperCase();
         if (sub && !Array.from(extraSubs).some(s => s.toLowerCase() === sub.toLowerCase())) {
           extraSubs.add(sub);
         }
@@ -314,15 +403,16 @@ export default function ShopPage() {
     setSubCategory('All');
   };
 
-  const hasActiveFilters = Boolean(
-    search ||
+  const hasFilterTags = Boolean(
+    (search && search.trim()) ||
     category !== 'All' ||
     priceRange !== 0 ||
     (selectedSizes && selectedSizes.length > 0) ||
     (selectedColors && selectedColors.length > 0) ||
-    sortBy !== 'featured' ||
     (subCategory && subCategory !== 'All')
   );
+
+  const hasActiveFilters = hasFilterTags || sortBy !== 'featured';
 
   const handleAddToCart = (productData) => {
     const size = productData.selectedSize || (productData.sizes && productData.sizes[0]) || 'Default';
@@ -483,6 +573,57 @@ export default function ShopPage() {
             {filtered.length} {filtered.length === 1 ? 'Product' : 'Products'}{hasActiveFilters ? ' Found' : ''}
           </span>
         </div>
+
+        {/* Active Filter Tags */}
+        {hasFilterTags && (
+          <div className="shop-active-filters" role="region" aria-label="Active filters">
+            <span className="shop-active-filters__label">Active Filters:</span>
+            {search.trim() && (
+              <span className="shop-active-tag">
+                Search: "{search.trim()}"
+                <button type="button" onClick={() => setSearch('')} aria-label="Clear search">✕</button>
+              </span>
+            )}
+            {category !== 'All' && (
+              <span className="shop-active-tag">
+                Category: {category}
+                <button type="button" onClick={() => { setCategory('All'); setSubCategory('All'); }} aria-label="Clear category">✕</button>
+              </span>
+            )}
+            {subCategory && subCategory !== 'All' && (
+              <span className="shop-active-tag">
+                Type: {subCategory}
+                <button type="button" onClick={() => setSubCategory('All')} aria-label="Clear type filter">✕</button>
+              </span>
+            )}
+            {priceRange !== 0 && PRICE_RANGES[priceRange] && (
+              <span className="shop-active-tag">
+                Price: {PRICE_RANGES[priceRange].label}
+                <button type="button" onClick={() => setPriceRange(0)} aria-label="Clear price filter">✕</button>
+              </span>
+            )}
+            {selectedSizes.map(size => (
+              <span key={size} className="shop-active-tag">
+                Size: {size}
+                <button type="button" onClick={() => toggleSize(size)} aria-label={`Remove size ${size}`}>✕</button>
+              </span>
+            ))}
+            {selectedColors.map(color => (
+              <span key={color} className="shop-active-tag">
+                Color: {color}
+                <button type="button" onClick={() => toggleColor(color)} aria-label={`Remove color ${color}`}>✕</button>
+              </span>
+            ))}
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="shop-active-filters__reset"
+              aria-label="Reset all filters"
+            >
+              Reset All
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Filters */}
@@ -566,23 +707,28 @@ export default function ShopPage() {
               </button>
             )}
           </div>
-          <div className="shop-filters__options" role="group" aria-label="Filter by size">
-            {SIZES.map(size => {
-              const isActive = selectedSizes.includes(size);
-              return (
-                <button
-                  key={size}
-                  type="button"
-                  className={`shop-filters__chip shop-filters__chip--size ${isActive ? 'shop-filters__chip--active' : ''}`}
-                  onClick={() => toggleSize(size)}
-                  aria-pressed={isActive}
-                  aria-label={`Size ${size}`}
-                >
-                  {size} {isActive ? '✓' : ''}
-                </button>
-              );
-            })}
-          </div>
+          {sizeGroups.map(group => (
+            <div key={group.label || 'sizes'} className="shop-filters__size-group">
+              {sizeGroups.length > 1 && <span className="shop-filters__size-label">{group.label}</span>}
+              <div className="shop-filters__options" role="group" aria-label={group.label ? `Filter by ${group.label.toLowerCase()} size` : 'Filter by size'}>
+                {group.sizes.map(size => {
+                  const isActive = selectedSizes.includes(size);
+                  return (
+                    <button
+                      key={size}
+                      type="button"
+                      className={`shop-filters__chip shop-filters__chip--size ${isActive ? 'shop-filters__chip--active' : ''}`}
+                      onClick={() => toggleSize(size)}
+                      aria-pressed={isActive}
+                      aria-label={group.label === 'Waist' ? `Waist size ${size}` : `Size ${size}`}
+                    >
+                      {size} {isActive ? '✓' : ''}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
         </div>
 
         {/* Color */}
@@ -643,46 +789,6 @@ export default function ShopPage() {
           </button>
         )}
       </div>
-
-      {/* Active Filter Tags Bar */}
-      {hasActiveFilters && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', padding: '0 24px 16px', maxWidth: '1440px', margin: '0 auto' }}>
-          <span style={{ fontSize: '11px', fontWeight: '800', textTransform: 'uppercase', letterSpacing: '1px', color: '#64748b' }}>
-            Active Filters:
-          </span>
-          {category !== 'All' && (
-            <span style={{ fontSize: '12px', background: '#0f172a', color: '#ffffff', padding: '3px 10px', borderRadius: '14px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-              Category: {category}
-              <button type="button" onClick={() => setCategory('All')} style={{ background: 'none', border: 'none', color: '#fbbf24', cursor: 'pointer', fontWeight: 'bold', fontSize: '11px', padding: 0 }}>✕</button>
-            </span>
-          )}
-          {priceRange !== 0 && PRICE_RANGES[priceRange] && (
-            <span style={{ fontSize: '12px', background: '#0f172a', color: '#ffffff', padding: '3px 10px', borderRadius: '14px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-              Price: {PRICE_RANGES[priceRange].label}
-              <button type="button" onClick={() => setPriceRange(0)} style={{ background: 'none', border: 'none', color: '#fbbf24', cursor: 'pointer', fontWeight: 'bold', fontSize: '11px', padding: 0 }}>✕</button>
-            </span>
-          )}
-          {selectedSizes.map(size => (
-            <span key={size} style={{ fontSize: '12px', background: '#0f172a', color: '#ffffff', padding: '3px 10px', borderRadius: '14px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-              Size: {size}
-              <button type="button" onClick={() => toggleSize(size)} style={{ background: 'none', border: 'none', color: '#fbbf24', cursor: 'pointer', fontWeight: 'bold', fontSize: '11px', padding: 0 }}>✕</button>
-            </span>
-          ))}
-          {selectedColors.map(color => (
-            <span key={color} style={{ fontSize: '12px', background: '#0f172a', color: '#ffffff', padding: '3px 10px', borderRadius: '14px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-              Color: {color}
-              <button type="button" onClick={() => toggleColor(color)} style={{ background: 'none', border: 'none', color: '#fbbf24', cursor: 'pointer', fontWeight: 'bold', fontSize: '11px', padding: 0 }}>✕</button>
-            </span>
-          ))}
-          <button 
-            type="button" 
-            onClick={clearFilters}
-            style={{ fontSize: '11.5px', background: '#fee2e2', color: '#b91c1c', border: '1px solid #fca5a5', padding: '3px 10px', borderRadius: '14px', cursor: 'pointer', fontWeight: '700' }}
-          >
-            Reset All
-          </button>
-        </div>
-      )}
 
       {/* Loading Initial Data */}
       {loading && products.length === 0 ? (
