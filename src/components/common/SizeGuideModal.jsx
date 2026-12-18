@@ -276,6 +276,7 @@ const SIZE_CHARTS = {
     notes: [
       { title: 'Caps', desc: 'Adjustable snapback / buckle strap. Free size, fits head circumference 54–60 cm.' },
       { title: 'Sunglasses', desc: 'Lightweight frames with UV400 protection, sized for a universal fit.' },
+      { title: 'Goggles', desc: 'Adjustable elastic or wraparound fit; one size suits most adults.' },
       { title: 'Wallets', desc: 'Fits Indian currency notes flat and holds up to 8 cards without bulk.' },
       { title: 'Handkerchiefs', desc: 'Soft 100% cotton pocket handkerchiefs in classic standard dimensions.' },
       { title: 'Watches', desc: 'Straps are adjustable and fit wrists from roughly 15 to 21 cm.' },

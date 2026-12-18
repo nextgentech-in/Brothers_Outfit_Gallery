@@ -66,6 +66,7 @@ const CATEGORY_SIZES_MAP = {
   'BELTS': ['28-32', '32-36', '36-40', '40-44', 'Free Size', 'Adjustable'],
   'CAPS': ['Free Size', 'Adjustable', 'S/M', 'L/XL', 'Snapback', 'Standard'],
   'SUNGLASSES': ['Standard', 'Free Size', 'Medium (54mm)', 'Large (58mm)', 'Small (50mm)'],
+  'GOGGLES': ['Free Size', 'Adjustable', 'Standard', 'Kids', 'Adult'],
   'DEFAULT': ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL', 'Free Size']
 };
 
@@ -100,6 +101,7 @@ const SUB_CATEGORY_MAP = {
   'BELTS': ['LEATHER', 'CANVAS', 'REVERSIBLE', 'AUTO-LOCK', 'BRAIDED'],
   'CAPS': ['BASEBALL CAP', 'SNAPBACK', 'TRUCKER HAT', 'BEANIE', 'BUCKET HAT', 'VISOR', 'DAD HAT'],
   'SUNGLASSES': ['AVIATOR', 'WAYFARER', 'ROUND', 'SQUARE', 'POLARIZED', 'CLUBMASTER', 'SPORT', 'HEXAGONAL'],
+  'GOGGLES': ['RIDING', 'SPORTS', 'SWIMMING', 'SAFETY', 'NIGHT VISION', 'ANTI-GLARE', 'WRAPAROUND'],
 };
 
 const COMMON_BATCH_SIZES = {
@@ -127,6 +129,7 @@ const COMMON_BATCH_SIZES = {
   'BELTS': ['32-36', '36-40'],
   'CAPS': ['Free Size', 'Adjustable'],
   'SUNGLASSES': ['Standard', 'Free Size'],
+  'GOGGLES': ['Free Size', 'Adjustable'],
   'DEFAULT': ['S', 'M', 'L', 'XL', 'XXL']
 };
 
@@ -150,6 +153,7 @@ const BASE_CATEGORIES = [
   'WALLETS',
   'BELTS',
   'SUNGLASSES',
+  'GOGGLES',
   'CAPS',
   'UNDERGARMENTS',
   'SOCKS',

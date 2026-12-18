@@ -13,6 +13,7 @@ test('new clothing and accessory categories classify correctly for size selectio
   assert.equal(isClothingProduct({ category: 'Belts', name: 'Leather Belt' }), false);
   assert.equal(isClothingProduct({ category: 'Wallets', name: 'Bifold Wallet' }), false);
   assert.equal(isClothingProduct({ category: 'Sunglasses', name: 'Aviator Sunglasses' }), false);
+  assert.equal(isClothingProduct({ category: 'Goggles', name: 'Riding Goggles' }), false);
   assert.equal(isClothingProduct({ category: 'Caps', name: 'Baseball Cap' }), false);
 });
 
@@ -52,13 +53,13 @@ test('accessories, shop, admin, and sitemap preserve existing categories and inc
     for (const added of ['FULL SLEEVE T SHIRT', 'FULL SLEEVE POLO T SHIRT', 'HANDKERCHIEF']) {
       assert.equal(content.includes(added), true, `${relPath} should include ${added}`);
     }
-    for (const kept of ['Jackets', 'Hoodies', 'Shorts', 'Slippers', 'Wallets', 'Belts', 'Sunglasses', 'Caps']) {
+    for (const kept of ['Jackets', 'Hoodies', 'Shorts', 'Slippers', 'Wallets', 'Belts', 'Sunglasses', 'Caps', 'Goggles']) {
       assert.equal(new RegExp(`['"]${kept}['"]`, 'i').test(content), true, `${relPath} should retain ${kept}`);
     }
   }
 
   const accessories = fs.readFileSync(path.join(ROOT, 'src/pages/AccessoriesPage.jsx'), 'utf8');
-  for (const acc of ['Watches', 'Belts', 'Sunglasses', 'Wallets', 'Caps', 'HANDKERCHIEF', 'Perfumes', 'ATTAR']) {
+  for (const acc of ['Watches', 'Belts', 'Sunglasses', 'Goggles', 'Wallets', 'Caps', 'HANDKERCHIEF', 'Perfumes', 'ATTAR']) {
     assert.equal(new RegExp(`id:\\s*'${acc}'`).test(accessories), true, `AccessoriesPage.jsx should include ${acc}`);
   }
   assert.equal(accessories.includes("label: 'ATTAR'"), true, 'AccessoriesPage.jsx should display ATTAR in capitals');

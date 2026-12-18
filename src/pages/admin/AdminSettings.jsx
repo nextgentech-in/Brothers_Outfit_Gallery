@@ -24,6 +24,7 @@ const FALLBACK_CATEGORIES = [
   'Wallets',
   'Belts',
   'Sunglasses',
+  'Goggles',
   'Caps',
   'Undergarments',
   'Socks',

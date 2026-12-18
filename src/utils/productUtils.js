@@ -12,7 +12,7 @@ export function isClothingProduct(product) {
   const category = (product.categoryId || product.category || '').toLowerCase();
   const name = (product.name || '').toLowerCase();
 
-  // Non-clothing category keywords (Accessories, Watches, Belts, Sunglasses, Wallets, Handkerchiefs, Perfumes, Attar, Deo, Slippers, Socks, Bags, Caps)
+  // Non-clothing category keywords (Accessories, Watches, Belts, Sunglasses, Goggles, Wallets, Handkerchiefs, Perfumes, Attar, Deo, Slippers, Socks, Bags, Caps)
   const nonClothingKeywords = [
     'accessori', 'watch', 'belt', 'cap', 'sunglass', 'wallet', 'handkerchief', 'hanky',
     'perfume', 'attar', 'deo', 'bag', 'jewel', 'goggle', 'fragrance', 'tie', 'slipper', 'sock'
