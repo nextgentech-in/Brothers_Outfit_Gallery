@@ -82,6 +82,47 @@
   scroll-snap-type: none;
 }
 
+.sbc-rail-wrap {
+  position: relative;
+}
+
+.sbc-rail-arrow {
+  position: absolute;
+  top: 38%;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid rgba(17, 17, 17, 0.12);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.92);
+  color: #111;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
+  cursor: pointer;
+  transform: translateY(-50%);
+  transition: background 0.2s ease, transform 0.2s ease;
+}
+
+.sbc-rail-arrow:hover {
+  background: #fff;
+  transform: translateY(-50%) scale(1.06);
+}
+
+.sbc-rail-arrow:focus-visible {
+  outline: 2px solid var(--color-accent-gold-text, #855E18);
+  outline-offset: 2px;
+}
+
+.sbc-rail-arrow--prev {
+  left: max(8px, calc((100vw - 1400px) / 2 + 4px));
+}
+
+.sbc-rail-arrow--next {
+  right: max(8px, calc((100vw - 1400px) / 2 + 4px));
+}
+
 /* ── Mobile Carousel Viewport & Track ── */
 .sbc-carousel {
   position: relative;

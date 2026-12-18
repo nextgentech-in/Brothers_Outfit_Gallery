@@ -292,6 +292,26 @@ export default function ShopByCategory() {
     return () => rail.removeEventListener('wheel', handleWheel);
   }, [isMobileView, cancelDesktopAnimation]);
 
+  // Desktop arrow buttons: the rail's scrollbar is hidden and plain wheel scrolls
+  // the page, so these are how mouse users reach the categories off screen.
+  const scrollDesktopBy = useCallback(
+    (direction) => {
+      const rail = desktopRailRef.current;
+      if (!rail) return;
+      const maxScrollLeft = rail.scrollWidth - rail.clientWidth;
+      if (maxScrollLeft <= 4) return;
+      const stepPx = Math.max(260, Math.round(rail.clientWidth * 0.72));
+      let nextLeft;
+      if (direction > 0) {
+        nextLeft = rail.scrollLeft >= maxScrollLeft - 8 ? 0 : Math.min(maxScrollLeft, rail.scrollLeft + stepPx);
+      } else {
+        nextLeft = rail.scrollLeft <= 8 ? maxScrollLeft : Math.max(0, rail.scrollLeft - stepPx);
+      }
+      animateDesktopScrollTo(nextLeft);
+    },
+    [animateDesktopScrollTo]
+  );
+
   // Desktop mouse click-and-drag horizontal scroll
   const handleDesktopMouseDown = useCallback(
     (event) => {
@@ -560,18 +580,38 @@ export default function ShopByCategory() {
         ) : (
           /* Desktop: All categories in 1 horizontal scrolling row */
           <div
-            ref={desktopRailRef}
-            className={`sbc-grid sbc-desktop-rail${isAnimatingDesktop ? ' sbc-rail--animating' : ''}`}
-            role="list"
-            aria-label="Product categories"
+            className="sbc-rail-wrap"
             onMouseEnter={() => setIsHovered(true)}
             onMouseLeave={() => setIsHovered(false)}
-            onFocusCapture={handleFocusCapture}
-            onBlurCapture={handleBlurCapture}
-            onMouseDown={handleDesktopMouseDown}
-            onKeyDown={handleDesktopKeyDown}
           >
-            {CURATED_CATEGORIES.map(renderCategoryCard)}
+            <button
+              type="button"
+              className="sbc-rail-arrow sbc-rail-arrow--prev"
+              aria-label="Previous categories"
+              onClick={() => scrollDesktopBy(-1)}
+            >
+              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m15 18-6-6 6-6" /></svg>
+            </button>
+            <div
+              ref={desktopRailRef}
+              className={`sbc-grid sbc-desktop-rail${isAnimatingDesktop ? ' sbc-rail--animating' : ''}`}
+              role="list"
+              aria-label="Product categories"
+              onFocusCapture={handleFocusCapture}
+              onBlurCapture={handleBlurCapture}
+              onMouseDown={handleDesktopMouseDown}
+              onKeyDown={handleDesktopKeyDown}
+            >
+              {CURATED_CATEGORIES.map(renderCategoryCard)}
+            </div>
+            <button
+              type="button"
+              className="sbc-rail-arrow sbc-rail-arrow--next"
+              aria-label="Next categories"
+              onClick={() => scrollDesktopBy(1)}
+            >
+              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m9 18 6-6-6-6" /></svg>
+            </button>
           </div>
         )}
 
