@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, memo } from 'react';
+import { useState, useEffect, useRef, useMemo, memo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { getOptimizedImageSrcSet, optimizeImage, getCardImageUrl } from '../utils/imageUtils';
 import { useCart } from '../context/CartContext';
@@ -6,6 +6,8 @@ import { useAuth } from '../context/AuthContext';
 import { useWishlist } from '../context/WishlistContext';
 import { getAvailableProductSizes, getAvailableStock } from '../utils/productUtils';
 import { flyProductToCart } from '../utils/cartFlyAnimation';
+import { getColorSwatchStyle, getInStockColorOptions } from '../utils/productColors';
+import { imageUrlOf, sortColorImages } from '../utils/colorImages';
 import './ProductCard.css';
 
 
@@ -79,12 +81,14 @@ function ProductCard({ product, onAddToCart, showNewBadge = false, showOffer = f
   const { isInWishlist, toggleWishlist } = useWishlist() || {};
   const [selectedSize, setSelectedSize] = useState(null);
   const [sizePrompt, setSizePrompt] = useState(false);
+  const [selectedColor, setSelectedColor] = useState(null);
+  const colorOptions = useMemo(() => getInStockColorOptions(product), [product]);
   const totalStock = product.variants?.length > 0
     ? product.variants.reduce((acc, v) => acc + getAvailableStock(v), 0)
     : getAvailableStock(product);
   
   // Strictly filter out discontinued and 0-stock sizes (matches ProductInfo)
-  const availableSizes = getAvailableProductSizes(product);
+  const availableSizes = getAvailableProductSizes(product, selectedColor);
 
   const isOutOfStock = totalStock <= 0 || product.active === false || product.isDeleted === true || (product.variants?.length > 0 && availableSizes.length === 0);
   const inWishlist = isInWishlist ? isInWishlist(product.id) : false;
@@ -115,9 +119,13 @@ function ProductCard({ product, onAddToCart, showNewBadge = false, showOffer = f
   const baseSale = defaultFrontPrice !== null ? defaultFrontPrice : (product.salePrice || product.price || 0);
 
   // Selected size-wise price if applicable
+  const sameColorName = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
   const matchedVariant = selectedSize && product.variants
-    ? product.variants.find(v => v.size === selectedSize)
+    ? product.variants.find(v => v.size === selectedSize && (!selectedColor || !v.color || sameColorName(v.color, selectedColor)))
+      || product.variants.find(v => v.size === selectedSize)
     : null;
+  // The colour added to the cart: the one tapped on the card, else the product's first colour.
+  const cartColor = selectedColor || colorOptions[0]?.name || product.colors?.[0] || 'Default';
   const variantSale = matchedVariant?.price || matchedVariant?.salePrice;
   const activeProductSale = variantSale ? Number(variantSale) : baseSale;
 
@@ -150,7 +158,7 @@ function ProductCard({ product, onAddToCart, showNewBadge = false, showOffer = f
         finalPrice: displayPrice,
       });
     } else {
-      contextAddToCart(product, sizeToUse, product.colors?.[0] || 'Default', 1, displayPrice);
+      contextAddToCart(product, sizeToUse, cartColor, 1, displayPrice);
     }
 
     // Trigger visual flying animation from this card's image to the navbar cart
@@ -165,7 +173,7 @@ function ProductCard({ product, onAddToCart, showNewBadge = false, showOffer = f
 
   const executeBuyNow = () => {
     const sizeToUse = selectedSize || defaultFrontVariant?.size || (availableSizes.length > 0 ? availableSizes[0] : 'One Size');
-    buyNowDirect(product, sizeToUse, product.colors?.[0] || 'Default', 1, displayPrice);
+    buyNowDirect(product, sizeToUse, cartColor, 1, displayPrice);
     navigate('/checkout');
   };
 
@@ -206,6 +214,20 @@ function ProductCard({ product, onAddToCart, showNewBadge = false, showOffer = f
   const imagesList = rawImages.map(img => (typeof img === 'object' && img !== null && img.url) ? img.url : img).filter(Boolean);
   const [activeImgIdx, setActiveImgIdx] = useState(0);
   const hasMultipleImages = imagesList.length > 1;
+
+  // Colour dots: up to 6 shown; a longer list shows 5 and a "+N" link to the product page.
+  const showColors = colorOptions.length > 1 && !isOutOfStock;
+  const visibleColors = colorOptions.length > 6 ? colorOptions.slice(0, 5) : colorOptions;
+  const hiddenColorCount = colorOptions.length - visibleColors.length;
+  const chooseColor = (colorName) => {
+    const next = selectedColor && sameColorName(selectedColor, colorName) ? null : colorName;
+    setSelectedColor(next);
+    if (!next) { setActiveImgIdx(0); return; }
+    // Show the colour's own cover photo when the photos are tagged by colour.
+    const coverUrl = imageUrlOf(sortColorImages(rawImages, next)[0]);
+    const coverIdx = coverUrl ? imagesList.indexOf(coverUrl) : -1;
+    if (coverIdx >= 0) setActiveImgIdx(coverIdx);
+  };
   const touchStartX = useRef(null);
 
   const handleTouchStart = (e) => {
@@ -348,6 +370,34 @@ function ProductCard({ product, onAddToCart, showNewBadge = false, showOffer = f
         <Link to={`/product/${product.slug}`} className="product-card__name">
           {product.name}
         </Link>
+
+        {/* Colours */}
+        {showColors && (
+          <div className="product-card__colors" role="group" aria-label={`Colours for ${product.name}`}>
+            {visibleColors.map((col) => {
+              const isSelected = Boolean(selectedColor && sameColorName(selectedColor, col.name));
+              return (
+                <button
+                  key={col.name}
+                  type="button"
+                  className={`product-card__color ${isSelected ? 'product-card__color--selected' : ''}`}
+                  onClick={() => chooseColor(col.name)}
+                  aria-label={`Colour ${col.name}`}
+                  aria-pressed={isSelected}
+                  title={col.name}
+                >
+                  <span className="product-card__color-dot" style={getColorSwatchStyle(col)} aria-hidden="true" />
+                </button>
+              );
+            })}
+            {hiddenColorCount > 0 && (
+              <Link to={`/product/${product.slug}`} className="product-card__color-more" aria-label={`${hiddenColorCount} more colours`}>
+                +{hiddenColorCount}
+              </Link>
+            )}
+            {selectedColor && <span className="product-card__color-name">{selectedColor.toLowerCase()}</span>}
+          </div>
+        )}
 
         {/* Sizes */}
         {sizePrompt && (

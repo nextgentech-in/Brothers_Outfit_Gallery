@@ -12,40 +12,9 @@ import {
 import { useWishlist } from '../../context/WishlistContext';
 import SizeGuideModal from '../common/SizeGuideModal';
 import { flyProductToCart } from '../../utils/cartFlyAnimation';
-import { normalizeToStandardColor, sameColor } from '../../data/colorMaster.js';
+import { sameColor } from '../../data/colorMaster.js';
+import { getColorSwatchStyle, getInStockColorOptions, getProductColorOptions } from '../../utils/productColors.js';
 import './ProductInfo.css';
-
-const COLOR_SWATCHES = [
-  ['black', '#111111'], ['white', '#f8fafc'], ['grey', '#9ca3af'], ['gray', '#9ca3af'],
-  ['maroon', '#7f1d1d'], ['marron', '#7f1d1d'], ['brown', '#8b5e3c'], ['beige', '#d6c3a1'],
-  ['khaki', '#b6a26d'], ['pink', '#d58a91'], ['purple', '#77608e'], ['blue', '#35679b'],
-  ['green', '#259b4a'], ['olive', '#667a36'], ['yellow', '#d5a321'], ['red', '#bd3f3f'],
-  ['orange', '#d96f29'], ['navy', '#173c6b'], ['cyan', '#59d5de'], ['rani', '#C41242']
-];
-
-function getColorSwatchStyle({ name, hex }) {
-  if (hex && /^#([\da-f]{3}|[\da-f]{6}|[\da-f]{8})$/i.test(hex.trim())) {
-    return { backgroundColor: hex.trim() };
-  }
-
-  const standard = normalizeToStandardColor(name);
-  if (standard && standard.hex) {
-    return { backgroundColor: standard.hex };
-  }
-
-  const normalizedName = String(name || '').toLowerCase();
-  const colors = [...new Set(
-    COLOR_SWATCHES
-      .filter(([keyword]) => normalizedName.includes(keyword))
-      .map(([, color]) => color)
-  )];
-
-  if (colors.length > 1) {
-    return { backgroundImage: `linear-gradient(135deg, ${colors.join(', ')})` };
-  }
-
-  return { backgroundColor: colors[0] || '#9ca3af' };
-}
 
 // Reusable mock countdown logic mimicking SalePage behavior securely inside component space
 function MiniCountdown({ targetDate }) {
@@ -98,32 +67,7 @@ export default function ProductInfo({ product, onColorChange, offersConfig }) {
   }, [product.colors]);
 
   // Extract all distinct colors available across colors and image tagging
-  const availableColors = useMemo(() => {
-    const list = [];
-    if (product.colors && product.colors.length > 0) {
-      product.colors.forEach(c => {
-        const name = typeof c === 'object' ? c.name : c;
-        const hex = typeof c === 'object' ? c.hex : null;
-        if (name && !list.some(item => item.name.toLowerCase() === name.toLowerCase())) {
-          list.push({ name, hex });
-        }
-      });
-    }
-    if (product.images && Array.isArray(product.images)) {
-      product.images.forEach(img => {
-        if (typeof img === 'object' && img?.color) {
-          const colName = String(img.color).trim();
-          const lower = colName.toLowerCase();
-          if (colName && lower !== 'all' && lower !== 'general' && lower !== 'all colors' && lower !== 'standard' && lower !== 'default') {
-            if (!list.some(item => item.name.toLowerCase() === lower)) {
-              list.push({ name: colName, hex: null });
-            }
-          }
-        }
-      });
-    }
-    return list;
-  }, [product.colors, product.images]);
+  const availableColors = useMemo(() => getProductColorOptions(product), [product]);
 
   const [selectedColor, setSelectedColor] = useState('All');
   const [selectedSize, setSelectedSize] = useState(() => defaultFrontVariant?.size || null);
@@ -157,17 +101,7 @@ export default function ProductInfo({ product, onColorChange, offersConfig }) {
   }, [product.variants, product.stock, product.reserved]);
 
   // Available colors that have stock > 0
-  const inStockColors = useMemo(() => {
-    if (!product.variants || product.variants.length === 0) return availableColors;
-    return availableColors.filter(col => {
-      const colName = String(col.name || '').trim().toLowerCase();
-      const colVariants = product.variants.filter(v => {
-        const vCol = String(v.color || '').trim().toLowerCase();
-        return vCol === colName || vCol === 'standard' || vCol === 'default';
-      });
-      return colVariants.length === 0 || colVariants.some(v => getAvailableStock(v) > 0);
-    });
-  }, [availableColors, product.variants]);
+  const inStockColors = useMemo(() => getInStockColorOptions(product, availableColors), [product, availableColors]);
 
   // Only display sizes on front that currently have inventory > 0
   const visibleSizes = useMemo(() => {
