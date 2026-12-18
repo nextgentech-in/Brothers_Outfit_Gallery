@@ -274,12 +274,12 @@ const SIZE_CHARTS = {
     title: 'Accessories',
     isInfo: true,
     notes: [
-      { title: 'Caps', desc: 'Adjustable snapback / buckle strap. Free size, fits head circumference 54–60 cm.' },
-      { title: 'Sunglasses', desc: 'Lightweight frames with UV400 protection, sized for a universal fit.' },
-      { title: 'Goggles', desc: 'Adjustable elastic or wraparound fit; one size suits most adults.' },
-      { title: 'Wallets', desc: 'Fits Indian currency notes flat and holds up to 8 cards without bulk.' },
-      { title: 'Handkerchiefs', desc: 'Soft 100% cotton pocket handkerchiefs in classic standard dimensions.' },
-      { title: 'Watches', desc: 'Straps are adjustable and fit wrists from roughly 15 to 21 cm.' },
+      { title: 'Caps', match: /\bcaps?\b|\bhats?\b/, desc: 'Adjustable snapback / buckle strap. Free size, fits head circumference 54–60 cm.' },
+      { title: 'Sunglasses', match: /sunglass/, desc: 'Lightweight frames with UV400 protection, sized for a universal fit.' },
+      { title: 'Goggles', match: /goggle/, desc: 'Adjustable elastic or wraparound fit; one size suits most adults.' },
+      { title: 'Wallets', match: /wallet/, desc: 'Fits Indian currency notes flat and holds up to 8 cards without bulk.' },
+      { title: 'Handkerchiefs', match: /handkerchief|hanky/, desc: 'Soft 100% cotton pocket handkerchiefs in classic standard dimensions.' },
+      { title: 'Watches', match: /watch/, desc: 'Straps are adjustable and fit wrists from roughly 15 to 21 cm.' },
     ],
   },
 };
@@ -318,6 +318,17 @@ export function detectSizeChart(category = '', name = '') {
     return null;
   };
   return match(category) || match(name) || 'tshirts';
+}
+
+export function pickInfoNotes(chart, category = '', name = '') {
+  const notes = chart?.notes || [];
+  for (const raw of [category, name]) {
+    const c = String(raw || '').toLowerCase();
+    if (!c) continue;
+    const hits = notes.filter((n) => n.match && n.match.test(c));
+    if (hits.length) return hits;
+  }
+  return notes;
 }
 
 const normSize = (s) => String(s ?? '').trim().toLowerCase().replace(/\s+/g, '');
@@ -367,6 +378,12 @@ export default function SizeGuideModal({
     [category, productName, product?.category, product?.name]
   );
   const chart = SIZE_CHARTS[chartKey];
+  // Accessories: show only the note for this product's own category
+  // (category first, then name); fall back to all notes if none match.
+  const infoNotes = useMemo(
+    () => pickInfoNotes(chart, category || product?.category, productName || product?.name),
+    [chart, category, product?.category, productName, product?.name]
+  );
 
   const [tab, setTab] = useState('chart');
   const [unit, setUnit] = useState('in');
@@ -842,7 +859,7 @@ export default function SizeGuideModal({
           {/* ───────── Other accessories ───────── */}
           {chart?.isInfo && (
             <div className="sg-notes">
-              {chart.notes.map((t) => (
+              {infoNotes.map((t) => (
                 <div key={t.title} className="sg-note"><strong>{t.title}</strong><p>{t.desc}</p></div>
               ))}
             </div>
