@@ -49,3 +49,29 @@ export function combineCosts(base, update, currentSkus) {
     variants: [...bySku.values()].filter(v => !keep || keep.has(v.sku.toLowerCase()))
   };
 }
+
+/** A copy of the product with every purchase-rate field removed (product and variants). */
+export function stripCosts(product) {
+  if (!product || typeof product !== 'object') return product;
+  const copy = { ...product };
+  for (const field of COST_FIELDS) delete copy[field];
+  if (Array.isArray(copy.variants)) {
+    copy.variants = copy.variants.map(variant => {
+      if (!variant || typeof variant !== 'object') return variant;
+      const clean = { ...variant };
+      for (const field of COST_FIELDS) delete clean[field];
+      return clean;
+    });
+  }
+  return copy;
+}
+
+/** True when a product document still carries any purchase rate on itself or a variant. */
+export function hasCostFields(product) {
+  if (!product || typeof product !== 'object') return false;
+  const has = source => source && typeof source === 'object' && COST_FIELDS.some(field => field in source);
+  return has(product) || (Array.isArray(product.variants) && product.variants.some(has));
+}
+
+/** Firestore update that removes the top-level cost fields (pass FieldValue from firebase-admin). */
+export const deleteCostFields = FieldValue => Object.fromEntries(COST_FIELDS.map(field => [field, FieldValue.delete()]));

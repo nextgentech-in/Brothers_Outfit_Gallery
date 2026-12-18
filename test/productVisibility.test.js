@@ -10,6 +10,11 @@ import {
   isProductWebsiteVisible
 } from '../src/utils/productUtils.js';
 import { posStockValueRows } from '../src/utils/stockGst.js';
+import { FieldValue } from 'firebase-admin/firestore';
+import { hasCostFields } from '../src/server/productCosts.js';
+import { withPrivateCosts } from '../src/services/adminCosts.js';
+
+const DELETE = FieldValue.delete();
 
 const records = new Map([['erp_sequences/productNumber', { lastNumber: 40 }]]);
 const ref = path => ({
@@ -34,7 +39,12 @@ const db = {
       const writes = [];
       const result = await callback({
         get: async target => target.get(),
-        set: (target, value, options) => writes.push(() => records.set(target.path, { ...(options?.merge ? records.get(target.path) : {}), ...value })),
+        set: (target, value, options) => writes.push(() => {
+          const next = { ...(options?.merge ? records.get(target.path) : {}), ...value };
+          // FieldValue.delete() removes the field, as Firestore does.
+          for (const [key, v] of Object.entries(next)) if (v?.isEqual?.(DELETE)) delete next[key];
+          records.set(target.path, next);
+        }),
         create: (target, value) => writes.push(() => {
           assert.equal(records.has(target.path), false);
           records.set(target.path, value);
@@ -110,7 +120,11 @@ test('TEST A: POS ONLY product saves with sequential SKU/number, is active in PO
   assert.equal(isProductPosEnabled(saved), true);
   assert.equal(isProductWebsiteVisible(saved), false);
 
-  const posValuation = posStockValueRows([saved]);
+  // Purchase rates never reach the public product document; they live in the private record.
+  assert.equal(hasCostFields(saved), false, 'no purchase rate on the public product');
+  const privateCost = records.get('erp_productCostPrices/pos-shirt-1');
+  assert.equal(privateCost.costPrice, 450);
+  const posValuation = posStockValueRows([withPrivateCosts(saved, privateCost)]);
   assert.equal(posValuation.length, 1);
   assert.equal(posValuation[0].quantity, 12);
   assert.equal(posValuation[0].unitCostPrice, 450);

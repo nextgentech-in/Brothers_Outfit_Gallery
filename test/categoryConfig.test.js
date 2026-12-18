@@ -24,16 +24,21 @@ test('home ShopByCategory excludes the 8 removed categories and includes the 3 u
     assert.equal(homeCategories.includes(added), true, `ShopByCategory.jsx should include ${added}`);
   }
   for (const relImg of [
-    'public/images/category-rail/full-sleeve-tshirt-cutout.png',
-    'public/images/category-rail/full-sleeve-polo-tshirt-cutout.png',
-    'public/images/category-rail/sunglasses-cutout.png',
+    'public/images/category-rail/full-sleeve-tshirt-cutout.webp',
+    'public/images/category-rail/full-sleeve-polo-tshirt-cutout.webp',
+    'public/images/category-rail/sunglasses-cutout.webp',
   ]) {
     const webPath = `/${relImg.replace(/^public\//, '')}`;
     assert.equal(homeCategories.includes(webPath), true, `ShopByCategory.jsx should reference ${webPath}`);
     const fullImgPath = path.join(ROOT, relImg);
     assert.equal(fs.existsSync(fullImgPath), true, `${relImg} should exist`);
-    const pngHeader = fs.readFileSync(fullImgPath);
-    assert.equal(pngHeader[25], 6, `${relImg} should be an RGBA PNG with alpha transparency`);
+    const header = fs.readFileSync(fullImgPath);
+    assert.equal(header.toString('ascii', 0, 4), 'RIFF', `${relImg} should be a WebP file`);
+    assert.equal(header.toString('ascii', 8, 12), 'WEBP', `${relImg} should be a WebP file`);
+    // Transparent cutouts: lossless (VP8L) or extended (VP8X) with the alpha flag set.
+    const chunk = header.toString('ascii', 12, 16);
+    assert.ok(chunk === 'VP8L' || (chunk === 'VP8X' && (header[20] & 0x10)), `${relImg} should keep alpha transparency`);
+    assert.ok(header.length < 120 * 1024, `${relImg} should stay under 120 KB`);
   }
   for (const removed of ['Jackets', 'Hoodies', 'Shorts', 'Slippers', 'Wallets', 'Belts', 'Sunglasses', 'Caps']) {
     const quotedRegex = new RegExp(`['"]?${removed}['"]?\\s*[:,]`);
@@ -41,10 +46,10 @@ test('home ShopByCategory excludes the 8 removed categories and includes the 3 u
   }
 });
 
-test('accessories, shop, admin, and sitemap preserve existing categories and include the new uppercase categories', () => {
+test('accessories, shop, admin, and sitemap preserve existing categories and include the new uppercase categories', async () => {
   const filesWithAllThree = [
     'src/pages/ShopPage.jsx',
-    'src/pages/admin/AdminProductForm.jsx',
+    'src/pages/admin/productFormConfig.js',
     'src/pages/admin/AdminHomepage.jsx',
     'src/pages/admin/AdminSettings.jsx',
   ];
@@ -65,7 +70,8 @@ test('accessories, shop, admin, and sitemap preserve existing categories and inc
   }
   assert.equal(accessories.includes("label: 'ATTAR'"), true, 'AccessoriesPage.jsx should display ATTAR in capitals');
 
-  const sitemap = fs.readFileSync(path.join(ROOT, 'public/sitemap.xml'), 'utf8');
+  const { buildSitemap } = await import('../src/server/seo.js');
+  const sitemap = buildSitemap([]);
   assert.equal(sitemap.includes('FULL%20SLEEVE%20T%20SHIRT'), true);
   assert.equal(sitemap.includes('FULL%20SLEEVE%20POLO%20T%20SHIRT'), true);
   assert.equal(sitemap.includes('HANDKERCHIEF'), true);

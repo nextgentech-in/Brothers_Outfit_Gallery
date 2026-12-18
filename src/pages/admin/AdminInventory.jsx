@@ -5,7 +5,9 @@ import {
   getCachedAdminProducts,
   subscribeAdminProducts,
   updateProductVariantStock,
-  getPosSyncStatus
+  getPosSyncStatus,
+  getAllAdminProductCosts,
+  withPrivateCosts
 } from '../../services/adminService';
 import { useAdminUI } from '../../context/AdminUIContext';
 import './AdminInventory.css';
@@ -17,6 +19,15 @@ export default function AdminInventory() {
   const [products, setProducts] = useState(cachedInitial);
   const [loading, setLoading] = useState(cachedInitial.length === 0);
   const [isSyncing, setIsSyncing] = useState(false);
+  // Purchase rates are private (not on product documents); loaded once for stock valuation.
+  const [privateCosts, setPrivateCosts] = useState(null);
+  useEffect(() => {
+    let cancelled = false;
+    getAllAdminProductCosts()
+      .then(costs => { if (!cancelled) setPrivateCosts(costs); })
+      .catch(error => console.warn('Purchase rates unavailable for stock value:', error?.message || error));
+    return () => { cancelled = true; };
+  }, []);
 
   // POS Sync Monitoring & Reconciliation
   const [posStatus, setPosStatus] = useState(null);
@@ -518,13 +529,14 @@ export default function AdminInventory() {
       else inStockCount++;
     });
 
-    const valuation = posStockValueRows(products).reduce((sum, row) => ({
+    const costed = privateCosts ? products.map(p => withPrivateCosts(p, privateCosts[p.id])) : products;
+    const valuation = posStockValueRows(costed).reduce((sum, row) => ({
       beforeGst: sum.beforeGst + row.baseValue,
       gst: sum.gst + row.gstValue,
       withGst: sum.withGst + row.totalValue
     }), { beforeGst: 0, gst: 0, withGst: 0 });
     return { totalItems, totalStockUnits, lowStockCount, outOfStockCount, inStockCount, valuation };
-  }, [products]);
+  }, [products, privateCosts]);
 
   // Filtering & Sorting
   const filteredAndSorted = useMemo(() => {

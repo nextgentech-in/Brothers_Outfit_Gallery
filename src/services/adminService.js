@@ -235,20 +235,20 @@ export const getAdminProductCosts = async (id) => {
   return response.json();
 };
 
-/** Fills the private purchase rates into a product, keeping any rate already on the document. */
-export const withPrivateCosts = (product, costs) => {
-  if (!product || !costs) return product;
-  const bySku = new Map((costs.variants || []).map(v => [String(v.sku).toLowerCase(), Number(v.costPrice)]));
-  const productCost = Number(costs.costPrice) > 0 ? Number(costs.costPrice) : undefined;
-  return {
-    ...product,
-    ...(productCost ? { costPrice: productCost } : {}),
-    variants: Array.isArray(product.variants) ? product.variants.map(v => {
-      const cost = bySku.get(String(v?.sku || '').toLowerCase());
-      return cost > 0 ? { ...v, costPrice: cost } : v;
-    }) : product.variants
-  };
+// All private purchase rates at once ({ [productId]: { costPrice, variants } }).
+export const getAllAdminProductCosts = async () => {
+  await auth.authStateReady?.();
+  const token = await auth.currentUser?.getIdToken();
+  if (!token) throw new Error('Admin authentication is required.');
+  const response = await fetch(`${getBackendUrl()}/api/admin/product-costs`, {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: 'no-store'
+  });
+  if (!response.ok) throw new Error(`Unable to load purchase rates (server returned ${response.status}).`);
+  return response.json();
 };
+
+export { withPrivateCosts } from './adminCosts.js';
 
 // Auto-detect duplicate product names and slugs
 export const ensureUniqueProductNameAndSlug = async (name, slug, excludeId = null) => {

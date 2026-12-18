@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import { websiteProductIdentity } from './productNumbering.js';
-import { COST_COLLECTION, combineCosts, extractCosts, parseCostRecord } from './productCosts.js';
+import { COST_COLLECTION, combineCosts, deleteCostFields, extractCosts, parseCostRecord, stripCosts } from './productCosts.js';
 import { PRODUCT_DISPLAY_MODE, getMissingWebsitePublishFields } from '../utils/productUtils.js';
 
 const skuPart = value => String(value || '').trim().toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '');
@@ -57,6 +57,18 @@ app.get(['/api/admin/products/:productId/costs', '/admin/products/:productId/cos
   }
 });
 
+// Every private purchase rate, keyed by product id, for admin stock valuation.
+app.get(['/api/admin/product-costs', '/admin/product-costs'], requireAdminAuth, async (_req, res) => {
+  try {
+    const snapshot = await getDb().collection(COST_COLLECTION).get();
+    res.set('Cache-Control', 'no-store');
+    return res.json(Object.fromEntries(snapshot.docs.map(doc => [doc.id, parseCostRecord(doc.data())])));
+  } catch (error) {
+    console.error('Failed to read purchase rates:', error);
+    return res.status(500).json({ error: 'Unable to load purchase rates.' });
+  }
+});
+
 app.post(['/api/admin/products/upsert', '/admin/products/upsert'], requireAdminAuth, async (req, res) => {
   try {
     const productId = String(req.body?.productId || '').trim();
@@ -98,7 +110,21 @@ app.post(['/api/admin/products/upsert', '/admin/products/upsert'], requireAdminA
     } else if (rawDisplayMode === PRODUCT_DISPLAY_MODE.POS_AND_WEBSITE) {
       const nextWebsiteVisible = normalizedInput.websiteVisible !== false;
       if (nextWebsiteVisible) {
-        const missingWebsiteFields = getMissingWebsitePublishFields(normalizedInput);
+        let missingWebsiteFields = getMissingWebsitePublishFields(normalizedInput);
+        // Purchase rates are kept off the product document, so an edit that does not resend
+        // the rate is checked against the private record (and any rate left on the old document).
+        if (!create && missingWebsiteFields.includes('Purchase Rate')) {
+          const db = getDb();
+          const [costSnap, productSnap] = await Promise.all([
+            db.collection(COST_COLLECTION).doc(productId).get(),
+            db.collection('products').doc(productId).get()
+          ]);
+          const stored = combineCosts(
+            extractCosts(productSnap.exists ? productSnap.data() : null),
+            parseCostRecord(costSnap.exists ? costSnap.data() : null)
+          );
+          if (stored.costPrice !== null) missingWebsiteFields = missingWebsiteFields.filter(field => field !== 'Purchase Rate');
+        }
         if (missingWebsiteFields.length > 0) {
           return res.status(422).json({
             error: `Complete required website fields before publishing (${missingWebsiteFields.join(', ')}).`
@@ -338,12 +364,20 @@ app.post(['/api/admin/products/upsert', '/admin/products/upsert'], requireAdminA
         }
       }
       if (create) transaction.set(sequenceRef, { lastNumber: productData.productNumber, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-      transaction.set(productRef, { ...editableData, ...identity, updatedAt: FieldValue.serverTimestamp() }, { merge: !create });
+      // Purchase rates never go on the public product document; they live only in the
+      // server-only cost record below. Edits also clear any rate left from older saves.
+      transaction.set(productRef, { ...stripCosts(editableData), ...(create ? {} : deleteCostFields(FieldValue)), ...identity, updatedAt: FieldValue.serverTimestamp() }, { merge: !create });
       // The POS prefers this private record over the product's own fields, so keep it in step
       // with the rate saved here or a website edit would never reach the POS.
       const savedCosts = extractCosts(editableData);
-      if (savedCosts.costPrice !== null || savedCosts.variants.length > 0 || costSnapshot.exists) {
-        const costs = combineCosts(costSnapshot.exists ? parseCostRecord(costSnapshot.data()) : null, savedCosts,
+      // Rates still on the old public document are folded in first so clearing them loses nothing.
+      const legacyCosts = extractCosts(oldData);
+      const baseCosts = costSnapshot.exists
+        ? combineCosts(legacyCosts, parseCostRecord(costSnapshot.data()))
+        : legacyCosts;
+      const hasBase = baseCosts.costPrice !== null || baseCosts.variants.length > 0;
+      if (savedCosts.costPrice !== null || savedCosts.variants.length > 0 || costSnapshot.exists || hasBase) {
+        const costs = combineCosts(baseCosts, savedCosts,
           (editableData.variants || []).map(variant => variant?.sku).filter(Boolean));
         transaction.set(costRef, { productId, costPrice: costs.costPrice, variants: costs.variants, updatedAt: FieldValue.serverTimestamp() });
       }
