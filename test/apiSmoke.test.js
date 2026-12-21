@@ -69,7 +69,11 @@ before(async () => {
   });
   for (const key of ['RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET', 'DELHIVERY_API_KEY', 'DELHIVERY_TOKEN', 'IMAGEKIT_PRIVATE_KEY',
     'SMTP_HOST', 'SMTP_USER', 'SMTP_PASS', 'EMAIL_USER', 'EMAIL_PASS', 'TWILIO_ACCOUNT_SID', 'FAST2SMS_API_KEY', 'ADMIN_SECRET',
-    'FIREBASE_SERVICE_ACCOUNT_JSON', 'FIREBASE_PRIVATE_KEY', 'FIREBASE_CLIENT_EMAIL', 'VERCEL']) delete process.env[key];
+    'FIREBASE_SERVICE_ACCOUNT_JSON', 'FIREBASE_PRIVATE_KEY', 'FIREBASE_CLIENT_EMAIL', 'VERCEL', 'D1_CLIENT_ID', 'D1_CLIENT_SECRET']) {
+    // Blank, not deleted: server.js fills only *missing* keys from a local .env, so a deleted key
+    // would come back and this suite would call live Razorpay, Fast2SMS or Delhivery.
+    process.env[key] = '';
+  }
   await fetch(`http://${firestoreHost}/emulator/v1/projects/${PROJECT}/databases/(default)/documents`, { method: 'DELETE' });
   await fetch(`http://${authHost}/emulator/v1/projects/${PROJECT}/accounts`, { method: 'DELETE' });
 
