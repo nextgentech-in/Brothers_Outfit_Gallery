@@ -78,3 +78,34 @@ test('accessories, shop, admin, and sitemap preserve existing categories and inc
   assert.equal(sitemap.includes('category=Jackets'), true);
   assert.equal(sitemap.includes('category=Belts'), true);
 });
+
+test('Kurta category excludes Kurta With Koti products and KOTI KURTA subcategory', () => {
+  const shopPage = fs.readFileSync(path.join(ROOT, 'src/pages/ShopPage.jsx'), 'utf8');
+  const formConfig = fs.readFileSync(path.join(ROOT, 'src/pages/admin/productFormConfig.js'), 'utf8');
+
+  const shopSubsSection = shopPage.match(/SUB_CATEGORIES\s*=\s*\{[\s\S]*?'KURTA':\s*\[([^\]]+)\]/);
+  assert.ok(shopSubsSection, 'ShopPage.jsx should define KURTA subcategories');
+  assert.equal(shopSubsSection[1].includes('KOTI KURTA'), false, 'ShopPage KURTA subcategories should exclude KOTI KURTA');
+
+  const formSubsSection = formConfig.match(/SUB_CATEGORY_MAP\s*=\s*\{[\s\S]*?'KURTA':\s*\[([^\]]+)\]/);
+  assert.ok(formSubsSection, 'productFormConfig.js should define KURTA subcategories');
+  assert.equal(formSubsSection[1].includes('KOTI KURTA'), false, 'productFormConfig KURTA subcategories should exclude KOTI KURTA');
+
+  const kurtaFilterMatch = shopPage.match(/if \(catLower === 'kurta'\) \{([\s\S]*?)\r?\n        \}/);
+  assert.ok(kurtaFilterMatch, 'ShopPage.jsx should have kurta category filter');
+  const kurtaFilterBody = kurtaFilterMatch[1];
+
+  // Evaluate the exact filter expression against representative products.
+  const matchesKurta = new Function(
+    'pCat', 'pCatId', 'pSub',
+    kurtaFilterBody
+  );
+  assert.equal(matchesKurta('kurta', 'kurta', 'lakhnavi kurta'), true);
+  assert.equal(matchesKurta('kurta', 'kurta', ''), true);
+  assert.equal(matchesKurta('ethnic wear', 'ethnic wear', 'plain kurta'), true);
+  assert.equal(matchesKurta('kurta with koti', 'kurta with koti', 'koti kurta'), false);
+  assert.equal(matchesKurta('kurta with koti', 'kurta with koti', 'festive kurta set'), false);
+  assert.equal(matchesKurta('kurta with koti', 'kurta with koti', 'nehru jacket set'), false);
+  assert.equal(matchesKurta('kurta', 'kurta', 'koti kurta'), false);
+  assert.equal(matchesKurta('ethnic wear', 'ethnic wear', 'koti kurta'), false);
+});

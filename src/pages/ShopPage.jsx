@@ -12,7 +12,7 @@ import './ShopPage.css';
 const CATEGORIES = ['All', 'KURTA', 'KURTA WITH KOTI', 'SHIRTS', 'T-SHIRTS', 'POLO T-SHIRTS', 'FULL SLEEVE T SHIRT', 'FULL SLEEVE POLO T SHIRT', 'JEANS', 'TROUSERS', 'FORMAL PANT', 'TRACK PANT', 'PYJAMA', 'JACKETS', 'HOODIES', 'SHORTS', 'SLIPPERS', 'WALLETS', 'BELTS', 'SUNGLASSES', 'GOGGLES', 'CAPS', 'UNDERGARMENTS', 'SOCKS', 'HANDKERCHIEF', 'PERFUMES', 'ATTAR', 'DEO', 'VEST', 'UNDERWEAR', 'WATCHES'];
 
 const SUB_CATEGORIES = {
-  'KURTA': ['All', 'LAKHNAVI KURTA', 'PRINTED KURTA', 'DAMAN WORK KURTA', 'PLAIN KURTA', 'KACHI WORK KURTA', 'BANDHANI KURTA', 'KOTI KURTA', 'EMBROIDERY KURTA'],
+  'KURTA': ['All', 'LAKHNAVI KURTA', 'PRINTED KURTA', 'DAMAN WORK KURTA', 'PLAIN KURTA', 'KACHI WORK KURTA', 'BANDHANI KURTA', 'EMBROIDERY KURTA'],
   'KURTA WITH KOTI': ['All', 'KOTI KURTA', 'NEHRU JACKET SET', 'FESTIVE KURTA SET'],
   'T-SHIRTS': ['All', 'OVERSIZED', 'REGULAR FIT', 'SLIM FIT', 'POLO', 'GRAPHIC', 'DROP SHOULDER', 'ACID WASH', 'HENLEY', 'FULL SLEEVE', 'FULL SLEEVE COLLAR'],
   'POLO T-SHIRTS': ['All', 'CLASSIC POLO', 'PIQUE POLO', 'KNIT POLO', 'ZIPPER POLO', 'TIPPING POLO', 'FULL SLEEVE POLO'],
@@ -246,6 +246,9 @@ export default function ShopPage() {
         const pCatId = String(p.categoryId || '').toLowerCase().trim();
         const pSub = String(p.subCategory || '').toLowerCase().trim();
         if (catLower === 'kurta') {
+          if (pCat === 'kurta with koti' || pCatId === 'kurta with koti' || pSub.includes('koti')) {
+            return false;
+          }
           return pCat === 'kurta' || pCatId === 'kurta' || pSub.includes('kurta') || (pCat.includes('ethnic') && pSub.includes('kurta'));
         }
         if (catLower === 'kurta with koti') {
