@@ -29,13 +29,13 @@ const CATEGORY_DISPLAY_ORDER = [
 ];
 
 const CATEGORY_FALLBACK_IMAGES = {
-  Kurta: '/images/category-rail/kurta-cutout.webp',
-  'Kurta With Koti': '/images/category-rail/kurta-with-koti-cutout.webp',
-  Shirts: '/images/category-rail/shirts-cutout-v2.webp',
-  'T-Shirts': '/images/category-rail/tshirts-cutout.webp',
-  'Polo T-Shirts': '/images/category-rail/polo-tshirts-cutout.webp',
-  'FULL SLEEVE T SHIRT': '/images/category-rail/full-sleeve-tshirt-cutout.webp',
-  'FULL SLEEVE POLO T SHIRT': '/images/category-rail/full-sleeve-polo-tshirt-cutout.webp',
+  Kurta: '/images/category-rail/kurta-cutout.webp?v=20261223',
+  'Kurta With Koti': '/images/category-rail/kurta-with-koti-cutout.webp?v=20261223',
+  Shirts: '/images/category-rail/shirts-cutout-v2.webp?v=20261223',
+  'T-Shirts': '/images/category-rail/tshirts-cutout.webp?v=20261223',
+  'Polo T-Shirts': '/images/category-rail/polo-tshirts-cutout.webp?v=20261223',
+  'FULL SLEEVE T SHIRT': '/images/category-rail/full-sleeve-tshirt-cutout.webp?v=20261223',
+  'FULL SLEEVE POLO T SHIRT': '/images/category-rail/full-sleeve-polo-tshirt-cutout.webp?v=20261223',
   Jeans: '/images/category-rail/jeans-cutout.webp',
   Trousers: '/images/category-rail/trousers-cutout.webp',
   'Formal Pant': '/images/category-rail/formal-pant-cutout.webp',
