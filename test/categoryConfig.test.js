@@ -110,21 +110,23 @@ test('Kurta category excludes Kurta With Koti products and KOTI KURTA subcategor
   assert.equal(matchesKurta('ethnic wear', 'ethnic wear', 'koti kurta'), false);
 });
 
-test('Pant category is included across storefront, shop, admin, sitemap, and has a transparent WebP cutout', async () => {
-  assert.equal(isClothingProduct({ category: 'PANT', name: 'Cotton Chino Pant' }), true);
+test('Cargo Pants category replaces Pant across storefront, shop, admin, sitemap, and has a transparent WebP cutout', async () => {
+  assert.equal(isClothingProduct({ category: 'CARGO PANTS', name: 'Cotton Utility Cargo Pants' }), true);
 
   const homeCategories = fs.readFileSync(path.join(ROOT, 'src/components/ShopByCategory.jsx'), 'utf8');
-  assert.equal(homeCategories.includes("'Pant'"), true, 'ShopByCategory.jsx should include Pant');
-  assert.equal(homeCategories.includes('/images/category-rail/pant-cutout.webp'), true, 'ShopByCategory.jsx should reference pant-cutout.webp');
+  assert.equal(homeCategories.includes("'Cargo Pants'"), true, 'ShopByCategory.jsx should include Cargo Pants');
+  assert.equal(homeCategories.includes('/images/category-rail/cargo-pants-cutout.webp'), true, 'ShopByCategory.jsx should reference cargo-pants-cutout.webp');
+  assert.equal(/'pant'/i.test(homeCategories), false, 'ShopByCategory.jsx should not include Pant');
 
-  const pantImgPath = path.join(ROOT, 'public/images/category-rail/pant-cutout.webp');
-  assert.equal(fs.existsSync(pantImgPath), true, 'pant-cutout.webp should exist');
-  const header = fs.readFileSync(pantImgPath);
+  const cargoImgPath = path.join(ROOT, 'public/images/category-rail/cargo-pants-cutout.webp');
+  assert.equal(fs.existsSync(cargoImgPath), true, 'cargo-pants-cutout.webp should exist');
+  assert.equal(fs.existsSync(path.join(ROOT, 'public/images/category-rail/pant-cutout.webp')), false, 'pant-cutout.webp should be removed');
+  const header = fs.readFileSync(cargoImgPath);
   assert.equal(header.toString('ascii', 0, 4), 'RIFF');
   assert.equal(header.toString('ascii', 8, 12), 'WEBP');
   const chunk = header.toString('ascii', 12, 16);
-  assert.ok(chunk === 'VP8L' || (chunk === 'VP8X' && (header[20] & 0x10)), 'pant-cutout.webp should keep alpha transparency');
-  assert.ok(header.length < 120 * 1024, 'pant-cutout.webp should stay under 120 KB');
+  assert.ok(chunk === 'VP8L' || (chunk === 'VP8X' && (header[20] & 0x10)), 'cargo-pants-cutout.webp should keep alpha transparency');
+  assert.ok(header.length < 120 * 1024, 'cargo-pants-cutout.webp should stay under 120 KB');
 
   for (const relPath of [
     'src/pages/ShopPage.jsx',
@@ -133,9 +135,9 @@ test('Pant category is included across storefront, shop, admin, sitemap, and has
     'src/pages/admin/AdminSettings.jsx',
   ]) {
     const content = fs.readFileSync(path.join(ROOT, relPath), 'utf8');
-    assert.equal(/'pant'/i.test(content), true, `${relPath} should include Pant`);
+    assert.equal(/'cargo pants'/i.test(content), true, `${relPath} should include Cargo Pants`);
   }
 
   const { buildSitemap } = await import('../src/server/seo.js');
-  assert.equal(buildSitemap([]).includes('category=Pant'), true);
+  assert.equal(buildSitemap([]).includes('category=Cargo%20Pants'), true);
 });

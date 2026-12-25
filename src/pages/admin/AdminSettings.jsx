@@ -14,7 +14,7 @@ const FALLBACK_CATEGORIES = [
   'FULL SLEEVE POLO T SHIRT',
   'Jeans',
   'Trousers',
-  'Pant',
+  'Cargo Pants',
   'Formal Pant',
   'Track Pant',
   'Pyjama',

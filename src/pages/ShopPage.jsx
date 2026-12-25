@@ -9,7 +9,7 @@ import { normalizeToStandardColor } from '../data/colorMaster.js';
 import SEO from '../components/common/SEO';
 import './ShopPage.css';
 
-const CATEGORIES = ['All', 'KURTA', 'KURTA WITH KOTI', 'SHIRTS', 'T-SHIRTS', 'POLO T-SHIRTS', 'FULL SLEEVE T SHIRT', 'FULL SLEEVE POLO T SHIRT', 'JEANS', 'TROUSERS', 'PANT', 'FORMAL PANT', 'TRACK PANT', 'PYJAMA', 'JACKETS', 'HOODIES', 'SHORTS', 'SLIPPERS', 'WALLETS', 'BELTS', 'SUNGLASSES', 'GOGGLES', 'CAPS', 'UNDERGARMENTS', 'SOCKS', 'HANDKERCHIEF', 'PERFUMES', 'ATTAR', 'DEO', 'VEST', 'UNDERWEAR', 'WATCHES'];
+const CATEGORIES = ['All', 'KURTA', 'KURTA WITH KOTI', 'SHIRTS', 'T-SHIRTS', 'POLO T-SHIRTS', 'FULL SLEEVE T SHIRT', 'FULL SLEEVE POLO T SHIRT', 'JEANS', 'TROUSERS', 'CARGO PANTS', 'FORMAL PANT', 'TRACK PANT', 'PYJAMA', 'JACKETS', 'HOODIES', 'SHORTS', 'SLIPPERS', 'WALLETS', 'BELTS', 'SUNGLASSES', 'GOGGLES', 'CAPS', 'UNDERGARMENTS', 'SOCKS', 'HANDKERCHIEF', 'PERFUMES', 'ATTAR', 'DEO', 'VEST', 'UNDERWEAR', 'WATCHES'];
 
 const SUB_CATEGORIES = {
   'KURTA': ['All', 'LAKHNAVI KURTA', 'PRINTED KURTA', 'DAMAN WORK KURTA', 'PLAIN KURTA', 'KACHI WORK KURTA', 'BANDHANI KURTA', 'EMBROIDERY KURTA'],
@@ -21,7 +21,7 @@ const SUB_CATEGORIES = {
   'SHIRTS': ['All', 'CASUAL', 'FORMAL', 'PRINTED', 'LINEN', 'DENIM', 'OXFORD', 'MANDARIN COLLAR', 'HALF SLEEVE'],
   'JEANS': ['All', 'SKINNY', 'SLIM FIT', 'REGULAR', 'BAGGY', 'WIDE LEG', 'RIPPED', 'BOOTCUT', 'TAPERED'],
   'TROUSERS': ['All', 'CARGO', 'CHINO', 'JOGGER', 'FORMAL', 'PLEATED', 'STRAIGHT FIT', 'SLIM FIT'],
-  'PANT': ['All', 'COTTON PANT', 'CHINO', 'CARGO', 'SLIM FIT', 'REGULAR FIT', 'STRAIGHT FIT', 'PLEATED', 'ANKLE LENGTH'],
+  'CARGO PANTS': ['All', 'COTTON CARGO', 'SLIM FIT', 'REGULAR FIT', 'RELAXED FIT', 'BAGGY', 'STRAIGHT FIT', 'JOGGER CARGO', '6-POCKET'],
   'FORMAL PANT': ['All', 'SLIM FIT', 'REGULAR FIT', 'STRAIGHT FIT', 'PLEATED', 'FLAT FRONT'],
   'TRACK PANT': ['All', 'JOGGER', 'STRAIGHT', 'CUFFED', 'SIDE STRIPE', 'DRY FIT'],
   'PYJAMA': ['All', 'COTTON PYJAMA', 'LOUNGE PYJAMA', 'ALIGARHI PYJAMA', 'CHURIDAR PYJAMA'],
@@ -63,7 +63,7 @@ const PRICE_RANGES = [
 ];
 const LETTER_SIZES = ['S', 'M', 'L', 'XL', 'XXL', '3XL'];
 const WAIST_SIZES = ['28', '30', '32', '34', '36', '38', '40', '42'];
-const WAIST_SIZE_CATEGORIES = new Set(['JEANS', 'TROUSERS', 'PANT', 'FORMAL PANT', 'SHORTS']);
+const WAIST_SIZE_CATEGORIES = new Set(['JEANS', 'TROUSERS', 'CARGO PANTS', 'FORMAL PANT', 'SHORTS']);
 const MIXED_SIZE_CATEGORIES = new Set(['TRACK PANT', 'PYJAMA']);
 
 // Which size chips make sense for the selected category: waist sizes for
@@ -278,6 +278,9 @@ export default function ShopPage() {
         }
         if (catLower === 'deo') {
           return pCat === 'deo' || pCatId === 'deo' || pCat === 'deodorant' || pCatId === 'deodorant' || pSub.includes('deo') || pSub.includes('body spray');
+        }
+        if (catLower === 'cargo pants') {
+          return pCat === 'cargo pants' || pCatId === 'cargo pants' || pCat === 'cargo pant' || pCatId === 'cargo pant' || pCat === 'cargo' || pCatId === 'cargo' || (!pCat.includes('short') && !pCatId.includes('short') && pSub.includes('cargo'));
         }
         return pCat === catLower || pCatId === catLower;
       });
