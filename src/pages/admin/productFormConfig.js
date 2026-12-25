@@ -11,6 +11,7 @@ export const CATEGORY_SIZES_MAP = {
   'FULL SLEEVE POLO T SHIRT': ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', 'Free Size'],
   'JEANS': ['28', '30', '32', '34', '36', '38', '40', '42'],
   'TROUSERS': ['28', '30', '32', '34', '36', '38', '40', '42'],
+  'PANT': ['28', '30', '32', '34', '36', '38', '40', '42'],
   'FORMAL PANT': ['28', '30', '32', '34', '36', '38', '40', '42'],
   'TRACK PANT': ['S', 'M', 'L', 'XL', 'XXL', '3XL', '28', '30', '32', '34', '36', '38', '40'],
   'PYJAMA': ['S', 'M', 'L', 'XL', 'XXL', '3XL', '36', '38', '40', '42', '44', 'Free Size'],
@@ -46,6 +47,7 @@ export const SUB_CATEGORY_MAP = {
   'SHIRTS': ['CASUAL', 'FORMAL', 'PRINTED', 'LINEN', 'DENIM', 'OXFORD', 'MANDARIN COLLAR', 'HALF SLEEVE'],
   'JEANS': ['SKINNY', 'SLIM FIT', 'REGULAR', 'BAGGY', 'WIDE LEG', 'RIPPED', 'BOOTCUT', 'TAPERED', 'MOM FIT', 'STRAIGHT FIT', 'NARROW FIT'],
   'TROUSERS': ['CARGO', 'CHINO', 'JOGGER', 'FORMAL', 'PLEATED', 'STRAIGHT FIT', 'SLIM FIT'],
+  'PANT': ['COTTON PANT', 'CHINO', 'CARGO', 'SLIM FIT', 'REGULAR FIT', 'STRAIGHT FIT', 'PLEATED', 'ANKLE LENGTH'],
   'FORMAL PANT': ['SLIM FIT', 'REGULAR FIT', 'STRAIGHT FIT', 'PLEATED', 'FLAT FRONT'],
   'TRACK PANT': ['JOGGER', 'STRAIGHT', 'CUFFED', 'SIDE STRIPE', 'DRY FIT'],
   'PYJAMA': ['COTTON PYJAMA', 'LOUNGE PYJAMA', 'ALIGARHI PYJAMA', 'CHURIDAR PYJAMA'],
@@ -86,6 +88,7 @@ export const COMMON_BATCH_SIZES = {
   'DEO': ['150ml', '200ml'],
   'JEANS': ['30', '32', '34', '36', '38'],
   'TROUSERS': ['30', '32', '34', '36', '38'],
+  'PANT': ['30', '32', '34', '36', '38'],
   'FORMAL PANT': ['30', '32', '34', '36', '38'],
   'TRACK PANT': ['M', 'L', 'XL', 'XXL'],
   'SHORTS': ['30', '32', '34', '36', '38'],
@@ -109,6 +112,7 @@ export const BASE_CATEGORIES = [
   'FULL SLEEVE POLO T SHIRT',
   'JEANS',
   'TROUSERS',
+  'PANT',
   'FORMAL PANT',
   'TRACK PANT',
   'PYJAMA',
@@ -199,6 +203,17 @@ export const SIZE_GUIDE_TEMPLATES = {
     ]
   },
   'TROUSERS': {
+    columns: ['Size', 'Waist (in)', 'Hip (in)', 'Inseam (in)', 'Length (in)'],
+    rows: [
+      ['28', '', '', '', ''],
+      ['30', '', '', '', ''],
+      ['32', '', '', '', ''],
+      ['34', '', '', '', ''],
+      ['36', '', '', '', ''],
+      ['38', '', '', '', ''],
+    ]
+  },
+  'PANT': {
     columns: ['Size', 'Waist (in)', 'Hip (in)', 'Inseam (in)', 'Length (in)'],
     rows: [
       ['28', '', '', '', ''],

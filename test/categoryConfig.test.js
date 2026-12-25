@@ -109,3 +109,33 @@ test('Kurta category excludes Kurta With Koti products and KOTI KURTA subcategor
   assert.equal(matchesKurta('kurta', 'kurta', 'koti kurta'), false);
   assert.equal(matchesKurta('ethnic wear', 'ethnic wear', 'koti kurta'), false);
 });
+
+test('Pant category is included across storefront, shop, admin, sitemap, and has a transparent WebP cutout', async () => {
+  assert.equal(isClothingProduct({ category: 'PANT', name: 'Cotton Chino Pant' }), true);
+
+  const homeCategories = fs.readFileSync(path.join(ROOT, 'src/components/ShopByCategory.jsx'), 'utf8');
+  assert.equal(homeCategories.includes("'Pant'"), true, 'ShopByCategory.jsx should include Pant');
+  assert.equal(homeCategories.includes('/images/category-rail/pant-cutout.webp'), true, 'ShopByCategory.jsx should reference pant-cutout.webp');
+
+  const pantImgPath = path.join(ROOT, 'public/images/category-rail/pant-cutout.webp');
+  assert.equal(fs.existsSync(pantImgPath), true, 'pant-cutout.webp should exist');
+  const header = fs.readFileSync(pantImgPath);
+  assert.equal(header.toString('ascii', 0, 4), 'RIFF');
+  assert.equal(header.toString('ascii', 8, 12), 'WEBP');
+  const chunk = header.toString('ascii', 12, 16);
+  assert.ok(chunk === 'VP8L' || (chunk === 'VP8X' && (header[20] & 0x10)), 'pant-cutout.webp should keep alpha transparency');
+  assert.ok(header.length < 120 * 1024, 'pant-cutout.webp should stay under 120 KB');
+
+  for (const relPath of [
+    'src/pages/ShopPage.jsx',
+    'src/pages/admin/productFormConfig.js',
+    'src/pages/admin/AdminHomepage.jsx',
+    'src/pages/admin/AdminSettings.jsx',
+  ]) {
+    const content = fs.readFileSync(path.join(ROOT, relPath), 'utf8');
+    assert.equal(/'pant'/i.test(content), true, `${relPath} should include Pant`);
+  }
+
+  const { buildSitemap } = await import('../src/server/seo.js');
+  assert.equal(buildSitemap([]).includes('category=Pant'), true);
+});

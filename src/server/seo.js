@@ -22,7 +22,7 @@ const STATIC_PAGES = [
 // Category landing pages that stay listed even while temporarily out of stock.
 export const CORE_CATEGORIES = [
   'Kurta', 'Kurta With Koti', 'Shirts', 'T-Shirts', 'Polo T-Shirts', 'FULL SLEEVE T SHIRT',
-  'FULL SLEEVE POLO T SHIRT', 'Jeans', 'Trousers', 'Formal Pant', 'Track Pant', 'Pyjama',
+  'FULL SLEEVE POLO T SHIRT', 'Jeans', 'Trousers', 'Pant', 'Formal Pant', 'Track Pant', 'Pyjama',
   'Jackets', 'Undergarments', 'Socks', 'HANDKERCHIEF', 'GOGGLES', 'Perfumes', 'Attar', 'Deo',
   'Watches', 'Belts',
 ];
