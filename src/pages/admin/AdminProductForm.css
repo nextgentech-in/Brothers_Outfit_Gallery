@@ -7,6 +7,11 @@
   overflow-x: hidden;
 }
 
+.admin-product-form-container--modal {
+  padding: 20px 24px 60px;
+  background: #f8fafc;
+}
+
 .admin-form-actions-top {
   display: flex;
   gap: 12px;
@@ -454,7 +459,8 @@
 .admin-image-actions {
   margin-top: auto;
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px;
   align-items: center;
 }
 
@@ -481,6 +487,37 @@
   padding: 4px 8px;
   border-radius: 4px;
   letter-spacing: 0.5px;
+}
+
+.color-primary-label,
+.btn-set-color-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-radius: 999px;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.color-primary-label {
+  background: #ecfdf5;
+  color: #065f46;
+  border: 1px solid #6ee7b7;
+}
+.btn-set-color-primary {
+  background: #fff;
+  color: #047857;
+  border: 1px dashed #6ee7b7;
+  cursor: pointer;
+}
+.btn-set-color-primary:hover {
+  background: #ecfdf5;
+  border-style: solid;
 }
 
 .btn-remove-image {
@@ -846,6 +883,119 @@
    ========================================================================== */
 .sg-builder-wrap {
   margin-top: 16px;
+}
+
+/* Size chart source: Upload Photo / Enter Manually */
+.sg-source-tabs {
+  display: flex;
+  gap: 6px;
+  padding: 4px;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  margin-bottom: 14px;
+}
+
+.sg-source-tab {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: #475569;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, box-shadow 0.15s;
+}
+
+.sg-source-tab:hover { color: #0f172a; }
+
+.sg-source-tab.active {
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+}
+
+.sg-source-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #16a34a;
+}
+
+.sg-photo-panel { margin-bottom: 12px; }
+
+.sg-photo-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 32px 16px;
+  border: 2px dashed #cbd5e1;
+  border-radius: 10px;
+  background: #f8fafc;
+  color: #64748b;
+  font-size: 12.5px;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.sg-photo-drop:hover { border-color: #0f172a; background: #f1f5f9; }
+.sg-photo-drop strong { color: #0f172a; font-size: 14px; }
+.sg-photo-drop-icon { font-size: 28px; }
+
+.sg-photo-drop.is-disabled,
+.sg-photo-btn.is-disabled { pointer-events: none; opacity: 0.6; }
+
+.sg-photo-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #ffffff;
+}
+
+.sg-photo-preview img {
+  display: block;
+  width: 100%;
+  max-height: 420px;
+  object-fit: contain;
+  border-radius: 6px;
+  background: #f8fafc;
+}
+
+.sg-photo-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+.sg-photo-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 8px 14px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.sg-photo-btn:hover { background: #f1f5f9; }
+.sg-photo-btn.danger { color: #b91c1c; border-color: #fecaca; }
+.sg-photo-btn.danger:hover { background: #fef2f2; }
+
+.sg-photo-hint {
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  color: #64748b;
 }
 
 .sg-template-bar {
@@ -1357,3 +1507,276 @@
     flex: 1;
   }
 }
+
+/* ─── PRODUCT DISPLAY SETTINGS / WEBSITE VISIBILITY ────────────────────────────── */
+.admin-status-pill.is-pos-only {
+  background: #e0f2fe;
+  color: #0369a1;
+  border: 1px solid #bae6fd;
+}
+
+.admin-publish-checklist-banner {
+  background: #fffbeb;
+  border: 1.5px solid #f59e0b;
+  color: #92400e;
+  padding: 14px 18px;
+  border-radius: 10px;
+  margin-bottom: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13.5px;
+}
+
+.admin-visibility-section {
+  border: 1.5px solid #cbd5e1;
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+}
+
+.admin-visibility-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.admin-visibility-quick-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.admin-btn-publish-web,
+.admin-btn-hide-web {
+  padding: 9px 16px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.admin-btn-publish-web {
+  background: #16a34a;
+  color: #ffffff;
+}
+
+.admin-btn-publish-web:hover:not(:disabled) {
+  background: #15803d;
+}
+
+.admin-btn-hide-web {
+  background: #ffffff;
+  color: #0369a1;
+  border-color: #7dd3fc;
+}
+
+.admin-btn-hide-web:hover:not(:disabled) {
+  background: #e0f2fe;
+}
+
+.admin-visibility-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 14px;
+}
+
+.admin-visibility-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 10px;
+  border: 1.5px solid #cbd5e1;
+  background: #ffffff;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.admin-visibility-card:hover {
+  border-color: #64748b;
+}
+
+.admin-visibility-card.is-selected {
+  border-color: #0f172a;
+  background: #f8fafc;
+  box-shadow: 0 0 0 2px rgba(15, 23, 42, 0.08);
+}
+
+.admin-visibility-card input[type="radio"] {
+  margin-top: 3px;
+  width: 17px;
+  height: 17px;
+  accent-color: #0f172a;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.admin-visibility-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.admin-visibility-card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.admin-visibility-default-badge {
+  font-size: 10.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  background: #e0f2fe;
+  color: #0369a1;
+  border: 1px solid #bae6fd;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.admin-visibility-card-desc {
+  margin: 0;
+  font-size: 12.5px;
+  color: #475569;
+  line-height: 1.45;
+}
+
+.admin-tax-box {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 14px 16px;
+  margin-bottom: 16px;
+}
+
+.admin-pos-id-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 12px 16px;
+  border-radius: 8px;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  font-size: 12.5px;
+  color: #475569;
+}
+
+.admin-pos-id-strip strong {
+  color: #0f172a;
+  font-family: monospace;
+}
+
+.admin-sidebar-visibility-summary {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.admin-sidebar-vis-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  color: #475569;
+}
+
+.admin-pos-color-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.admin-pos-color-chip {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  overflow: hidden;
+  transition: all 0.15s ease;
+}
+
+.admin-pos-color-chip.is-active {
+  border-color: #0f172a;
+  background: #0f172a;
+  color: #ffffff;
+}
+
+.admin-pos-color-chip-select {
+  background: transparent;
+  border: none;
+  padding: 5px 10px 5px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  color: inherit;
+  cursor: pointer;
+}
+
+.admin-pos-color-chip-remove {
+  background: transparent;
+  border: none;
+  border-left: 1px solid rgba(148, 163, 184, 0.35);
+  padding: 5px 9px;
+  font-size: 13px;
+  font-weight: 800;
+  color: inherit;
+  cursor: pointer;
+  opacity: 0.75;
+}
+
+.admin-pos-color-chip-remove:hover {
+  opacity: 1;
+}
+
+.admin-gst-rate-panel {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed #cbd5e1;
+}
+
+.admin-gst-rate-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.admin-gst-rate-chip {
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.admin-gst-rate-chip:hover {
+  border-color: #0f172a;
+}
+
+.admin-gst-rate-chip.is-selected {
+  background: #0f172a;
+  color: #ffffff;
+  border-color: #0f172a;
+}
+
+
+
