@@ -141,3 +141,34 @@ test('Cargo Pants category replaces Pant across storefront, shop, admin, sitemap
   const { buildSitemap } = await import('../src/server/seo.js');
   assert.equal(buildSitemap([]).includes('category=Cargo%20Pants'), true);
 });
+
+test('DROP SHOULDER T SHIRT category is included across storefront, shop, admin, sitemap, and has a transparent WebP cutout', async () => {
+  assert.equal(isClothingProduct({ category: 'DROP SHOULDER T SHIRT', name: 'Heavyweight Washed Drop Shoulder Tee' }), true);
+
+  const homeCategories = fs.readFileSync(path.join(ROOT, 'src/components/ShopByCategory.jsx'), 'utf8');
+  assert.equal(homeCategories.includes("'DROP SHOULDER T SHIRT'"), true, 'ShopByCategory.jsx should include DROP SHOULDER T SHIRT');
+  assert.equal(homeCategories.includes('/images/category-rail/drop-shoulder-tshirt-cutout.webp'), true, 'ShopByCategory.jsx should reference drop-shoulder-tshirt-cutout.webp');
+
+  const imgPath = path.join(ROOT, 'public/images/category-rail/drop-shoulder-tshirt-cutout.webp');
+  assert.equal(fs.existsSync(imgPath), true, 'drop-shoulder-tshirt-cutout.webp should exist');
+  const header = fs.readFileSync(imgPath);
+  assert.equal(header.toString('ascii', 0, 4), 'RIFF');
+  assert.equal(header.toString('ascii', 8, 12), 'WEBP');
+  const chunk = header.toString('ascii', 12, 16);
+  assert.ok(chunk === 'VP8L' || (chunk === 'VP8X' && (header[20] & 0x10)), 'drop-shoulder-tshirt-cutout.webp should keep alpha transparency');
+  assert.ok(header.length < 120 * 1024, 'drop-shoulder-tshirt-cutout.webp should stay under 120 KB');
+
+  for (const relPath of [
+    'src/pages/ShopPage.jsx',
+    'src/pages/admin/productFormConfig.js',
+    'src/pages/admin/AdminHomepage.jsx',
+    'src/pages/admin/AdminSettings.jsx',
+  ]) {
+    const content = fs.readFileSync(path.join(ROOT, relPath), 'utf8');
+    assert.equal(content.includes("'DROP SHOULDER T SHIRT'"), true, `${relPath} should include DROP SHOULDER T SHIRT`);
+  }
+
+  const { buildSitemap } = await import('../src/server/seo.js');
+  assert.equal(buildSitemap([]).includes('DROP%20SHOULDER%20T%20SHIRT'), true);
+});
+

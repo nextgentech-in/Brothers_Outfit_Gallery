@@ -9,6 +9,7 @@ export const CATEGORY_SIZES_MAP = {
   'POLO T-SHIRTS': ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', 'Free Size'],
   'FULL SLEEVE T SHIRT': ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', 'Free Size'],
   'FULL SLEEVE POLO T SHIRT': ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', 'Free Size'],
+  'DROP SHOULDER T SHIRT': ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', 'Free Size'],
   'JEANS': ['28', '30', '32', '34', '36', '38', '40', '42'],
   'TROUSERS': ['28', '30', '32', '34', '36', '38', '40', '42'],
   'CARGO PANTS': ['28', '30', '32', '34', '36', '38', '40', '42'],
@@ -44,6 +45,7 @@ export const SUB_CATEGORY_MAP = {
   'POLO T-SHIRTS': ['CLASSIC POLO', 'PIQUE POLO', 'KNIT POLO', 'ZIPPER POLO', 'TIPPING POLO', 'FULL SLEEVE POLO'],
   'FULL SLEEVE T SHIRT': ['OVERSIZED', 'REGULAR FIT', 'SLIM FIT', 'HENLEY', 'GRAPHIC', 'SOLID'],
   'FULL SLEEVE POLO T SHIRT': ['CLASSIC POLO', 'PIQUE POLO', 'KNIT POLO', 'ZIPPER POLO', 'TIPPING POLO'],
+  'DROP SHOULDER T SHIRT': ['OVERSIZED', 'PLAIN', 'PRINTED', 'GRAPHIC', 'ACID WASH', 'EMBROIDERED', 'BACK PRINT', 'HEAVYWEIGHT'],
   'SHIRTS': ['CASUAL', 'FORMAL', 'PRINTED', 'LINEN', 'DENIM', 'OXFORD', 'MANDARIN COLLAR', 'HALF SLEEVE'],
   'JEANS': ['SKINNY', 'SLIM FIT', 'REGULAR', 'BAGGY', 'WIDE LEG', 'RIPPED', 'BOOTCUT', 'TAPERED', 'MOM FIT', 'STRAIGHT FIT', 'NARROW FIT'],
   'TROUSERS': ['CARGO', 'CHINO', 'JOGGER', 'FORMAL', 'PLEATED', 'STRAIGHT FIT', 'SLIM FIT'],
@@ -77,6 +79,7 @@ export const COMMON_BATCH_SIZES = {
   'KURTA WITH KOTI': ['36', '38', '40', '42', '44', '46'],
   'FULL SLEEVE T SHIRT': ['S', 'M', 'L', 'XL', 'XXL'],
   'FULL SLEEVE POLO T SHIRT': ['S', 'M', 'L', 'XL', 'XXL'],
+  'DROP SHOULDER T SHIRT': ['S', 'M', 'L', 'XL', 'XXL'],
   'PYJAMA': ['S', 'M', 'L', 'XL', 'XXL'],
   'VEST': ['S', 'M', 'L', 'XL', 'XXL'],
   'UNDERWEAR': ['S', 'M', 'L', 'XL', 'XXL'],
@@ -110,6 +113,7 @@ export const BASE_CATEGORIES = [
   'POLO T-SHIRTS',
   'FULL SLEEVE T SHIRT',
   'FULL SLEEVE POLO T SHIRT',
+  'DROP SHOULDER T SHIRT',
   'JEANS',
   'TROUSERS',
   'CARGO PANTS',
@@ -181,6 +185,17 @@ export const SIZE_GUIDE_TEMPLATES = {
     ]
   },
   'FULL SLEEVE POLO T SHIRT': {
+    columns: ['Size', 'Chest (in)', 'Length (in)', 'Shoulder (in)', 'Sleeve (in)'],
+    rows: [
+      ['S', '', '', '', ''],
+      ['M', '', '', '', ''],
+      ['L', '', '', '', ''],
+      ['XL', '', '', '', ''],
+      ['XXL', '', '', '', ''],
+      ['3XL', '', '', '', ''],
+    ]
+  },
+  'DROP SHOULDER T SHIRT': {
     columns: ['Size', 'Chest (in)', 'Length (in)', 'Shoulder (in)', 'Sleeve (in)'],
     rows: [
       ['S', '', '', '', ''],

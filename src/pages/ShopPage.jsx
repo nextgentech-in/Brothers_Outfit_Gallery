@@ -9,7 +9,7 @@ import { normalizeToStandardColor } from '../data/colorMaster.js';
 import SEO from '../components/common/SEO';
 import './ShopPage.css';
 
-const CATEGORIES = ['All', 'KURTA', 'KURTA WITH KOTI', 'SHIRTS', 'T-SHIRTS', 'POLO T-SHIRTS', 'FULL SLEEVE T SHIRT', 'FULL SLEEVE POLO T SHIRT', 'JEANS', 'TROUSERS', 'CARGO PANTS', 'FORMAL PANT', 'TRACK PANT', 'PYJAMA', 'JACKETS', 'HOODIES', 'SHORTS', 'SLIPPERS', 'WALLETS', 'BELTS', 'SUNGLASSES', 'GOGGLES', 'CAPS', 'UNDERGARMENTS', 'SOCKS', 'HANDKERCHIEF', 'PERFUMES', 'ATTAR', 'DEO', 'VEST', 'UNDERWEAR', 'WATCHES'];
+const CATEGORIES = ['All', 'KURTA', 'KURTA WITH KOTI', 'SHIRTS', 'T-SHIRTS', 'POLO T-SHIRTS', 'FULL SLEEVE T SHIRT', 'FULL SLEEVE POLO T SHIRT', 'DROP SHOULDER T SHIRT', 'JEANS', 'TROUSERS', 'CARGO PANTS', 'FORMAL PANT', 'TRACK PANT', 'PYJAMA', 'JACKETS', 'HOODIES', 'SHORTS', 'SLIPPERS', 'WALLETS', 'BELTS', 'SUNGLASSES', 'GOGGLES', 'CAPS', 'UNDERGARMENTS', 'SOCKS', 'HANDKERCHIEF', 'PERFUMES', 'ATTAR', 'DEO', 'VEST', 'UNDERWEAR', 'WATCHES'];
 
 const SUB_CATEGORIES = {
   'KURTA': ['All', 'LAKHNAVI KURTA', 'PRINTED KURTA', 'DAMAN WORK KURTA', 'PLAIN KURTA', 'KACHI WORK KURTA', 'BANDHANI KURTA', 'EMBROIDERY KURTA'],
@@ -18,6 +18,7 @@ const SUB_CATEGORIES = {
   'POLO T-SHIRTS': ['All', 'CLASSIC POLO', 'PIQUE POLO', 'KNIT POLO', 'ZIPPER POLO', 'TIPPING POLO', 'FULL SLEEVE POLO'],
   'FULL SLEEVE T SHIRT': ['All', 'OVERSIZED', 'REGULAR FIT', 'SLIM FIT', 'HENLEY', 'GRAPHIC', 'SOLID'],
   'FULL SLEEVE POLO T SHIRT': ['All', 'CLASSIC POLO', 'PIQUE POLO', 'KNIT POLO', 'ZIPPER POLO', 'TIPPING POLO'],
+  'DROP SHOULDER T SHIRT': ['All', 'OVERSIZED', 'PLAIN', 'PRINTED', 'GRAPHIC', 'ACID WASH', 'EMBROIDERED', 'BACK PRINT', 'HEAVYWEIGHT'],
   'SHIRTS': ['All', 'CASUAL', 'FORMAL', 'PRINTED', 'LINEN', 'DENIM', 'OXFORD', 'MANDARIN COLLAR', 'HALF SLEEVE'],
   'JEANS': ['All', 'SKINNY', 'SLIM FIT', 'REGULAR', 'BAGGY', 'WIDE LEG', 'RIPPED', 'BOOTCUT', 'TAPERED'],
   'TROUSERS': ['All', 'CARGO', 'CHINO', 'JOGGER', 'FORMAL', 'PLEATED', 'STRAIGHT FIT', 'SLIM FIT'],
@@ -263,6 +264,9 @@ export default function ShopPage() {
         }
         if (catLower === 'full sleeve polo t shirt') {
           return pCat === 'full sleeve polo t shirt' || pCatId === 'full sleeve polo t shirt' || pCat === 'full sleeve polo t-shirt' || pCatId === 'full sleeve polo t-shirt';
+        }
+        if (catLower === 'drop shoulder t shirt') {
+          return pCat === 'drop shoulder t shirt' || pCatId === 'drop shoulder t shirt' || pCat === 'drop shoulder t-shirt' || pCatId === 'drop shoulder t-shirt' || pCat === 'drop shoulder' || pCatId === 'drop shoulder' || pSub.includes('drop shoulder');
         }
         if (catLower === 'handkerchief') {
           return pCat === 'handkerchief' || pCatId === 'handkerchief' || pCat === 'handkerchiefs' || pCatId === 'handkerchiefs' || pCat === 'hanky' || pCatId === 'hanky';
