@@ -105,7 +105,8 @@ export async function submitReview(reviewData) {
   });
 
   const cleanUserName = sanitizeInput(reviewData.userName) || 'Verified Customer';
-  const cleanComment = sanitizeInput(reviewData.comment);
+  // Firestore rules accept at most 2000 characters per review comment.
+  const cleanComment = String(sanitizeInput(reviewData.comment) || '').slice(0, 2000);
 
   const payload = {
     productId: reviewData.productId,

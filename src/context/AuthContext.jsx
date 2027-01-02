@@ -48,9 +48,12 @@ export function AuthProvider({ children }) {
         import.meta.env.VITE_ADMIN_EMAIL,
         'setupatel01@gmail.com',
         'setupatel441@gmail.com'
-      ];
+      ].filter(Boolean).map(email => email.toLowerCase());
 
-      if (effectiveEmail && adminEmails.includes(effectiveEmail)) {
+      // Only a verified sign-in email counts; the server and Firestore rules
+      // apply the same check before allowing any admin action.
+      const emailVerified = Boolean(authUser?.emailVerified ?? auth.currentUser?.emailVerified);
+      if (effectiveEmail && emailVerified && adminEmails.includes(effectiveEmail.toLowerCase())) {
         isAdmin = true;
       }
 
@@ -81,9 +84,16 @@ export function AuthProvider({ children }) {
 
       if (docSnap.exists()) {
         const data = docSnap.data();
-        if (!isAdmin && data.email && adminEmails.includes(data.email)) {
-          isAdmin = true;
+        // A phone sign-in is SMS-verified; use it when the saved number is
+        // missing or incomplete (e.g. just "+"), and store it on the profile.
+        const signInPhone = authUser?.phoneNumber || auth.currentUser?.phoneNumber || '';
+        const savedDigits = String(data.phone || '').replace(/\D/g, '');
+        if (signInPhone && savedDigits.length < 10) {
+          data.phone = signInPhone;
+          setDoc(docRef, { phone: signInPhone }, { merge: true })
+            .catch(e => console.warn('Could not save sign-in phone to profile:', e.message));
         }
+        // The profile document is user-editable, so its email never grants admin.
         setUserProfile({ id: docSnap.id, ...data, isAdmin });
       } else {
         // Auto-create a basic profile for newly authenticated users.
@@ -111,19 +121,28 @@ export function AuthProvider({ children }) {
     }
   };
 
+  function requireConfiguredAuth() {
+    if (!auth) {
+      throw new Error('Firebase Auth is not configured. Set VITE_FIREBASE_API_KEY in .env to enable sign-in.');
+    }
+    return auth;
+  }
+
   function signup(email, password) {
-    return createUserWithEmailAndPassword(auth, email, password);
+    return createUserWithEmailAndPassword(requireConfiguredAuth(), email, password);
   }
 
   function login(email, password) {
-    return signInWithEmailAndPassword(auth, email, password);
+    return signInWithEmailAndPassword(requireConfiguredAuth(), email, password);
   }
 
   function logout() {
+    if (!auth) return Promise.resolve();
     return signOut(auth);
   }
 
   async function startPhoneSignIn(phone, recaptchaContainerId) {
+    const activeAuth = requireConfiguredAuth();
     const phoneNumber = toIndianE164(phone);
     const container = document.getElementById(recaptchaContainerId);
     if (!container) throw new Error('Phone verification is not ready. Please try again.');
@@ -135,13 +154,13 @@ export function AuthProvider({ children }) {
     }
     container.replaceChildren();
 
-    phoneRecaptchaVerifier = new RecaptchaVerifier(auth, recaptchaContainerId, {
+    phoneRecaptchaVerifier = new RecaptchaVerifier(activeAuth, recaptchaContainerId, {
       size: 'invisible'
     });
 
     try {
       await phoneRecaptchaVerifier.render();
-      return await signInWithPhoneNumber(auth, phoneNumber, phoneRecaptchaVerifier);
+      return await signInWithPhoneNumber(activeAuth, phoneNumber, phoneRecaptchaVerifier);
     } catch (error) {
       phoneRecaptchaVerifier.clear();
       phoneRecaptchaVerifier = null;
@@ -174,6 +193,13 @@ export function AuthProvider({ children }) {
   }
 
   useEffect(() => {
+    if (!auth) {
+      setCurrentUser(null);
+      setUserProfile(null);
+      setLoading(false);
+      return undefined;
+    }
+
     // Safety timer: Never block rendering on blank screen for more than 1.5s
     const safetyTimer = setTimeout(() => {
       setLoading(false);
@@ -198,7 +224,7 @@ export function AuthProvider({ children }) {
   }, []);
 
   const resetPassword = (email) => {
-    return sendPasswordResetEmail(auth, email);
+    return sendPasswordResetEmail(requireConfiguredAuth(), email);
   };
 
   const value = {

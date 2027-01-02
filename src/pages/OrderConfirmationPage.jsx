@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { getOrderById } from '../services/orderService';
 import SEO from '../components/common/SEO';
+import BrandLoader from '../components/common/BrandLoader';
 import './OrderConfirmationPage.css';
 
 export default function OrderConfirmationPage() {
@@ -20,7 +21,7 @@ export default function OrderConfirmationPage() {
   }, [orderId]);
 
   if (loading) {
-    return <div style={{ padding: '80px', textAlign: 'center' }}>Loading Order Confirmation...</div>;
+    return <BrandLoader variant="inline" />;
   }
 
   return (

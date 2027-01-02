@@ -1,7 +1,9 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { getAdminProducts, deactivateProduct, deleteProduct, toggleProductTrending } from '../../services/adminService';
+import { getProductDisplayMode, isProductWebsiteVisible, PRODUCT_DISPLAY_MODE } from '../../utils/productUtils';
 import { useAdminUI } from '../../context/AdminUIContext';
+import AdminProductForm from './AdminProductForm';
 import './AdminProducts.css';
 
 export default function AdminProducts() {
@@ -11,6 +13,8 @@ export default function AdminProducts() {
   const [filterType, setFilterType] = useState('all'); // 'all' | 'trending' | 'sale' | 'inactive'
   const [togglingId, setTogglingId] = useState(null);
   const [previewImageModal, setPreviewImageModal] = useState(null);
+  const [editModalProductId, setEditModalProductId] = useState(null);
+  const [isAddingProduct, setIsAddingProduct] = useState(false);
   const { showToast, showConfirm } = useAdminUI();
 
   const getProductImage = (p) => {
@@ -86,32 +90,46 @@ export default function AdminProducts() {
 
   const handleDelete = async (id) => {
     const confirmed = await showConfirm({
-      title: 'Permanently Delete Product',
-      message: 'WARNING: Are you sure you want to PERMANENTLY delete this product? This action cannot be undone.',
-      confirmText: 'Delete Permanently',
+      title: 'Remove Product',
+      message: 'Remove this product from the catalog and delete its unused ImageKit images?',
+      confirmText: 'Remove Product',
       cancelText: 'Cancel',
       isDestructive: true
     });
 
-    if (confirmed) {
-      await deleteProduct(id);
-      showToast('Product deleted permanently.', 'success');
-      fetchProducts();
+    if (!confirmed) return;
+    // Take it off the list straight away; put it back if the server refuses.
+    const removed = products.find(p => p.id === id);
+    setProducts(prev => prev.filter(p => p.id !== id));
+    showToast('Removing product…', 'info');
+    try {
+      const result = await deleteProduct(id);
+      const failed = result.imageCleanup?.filter(item => item.status === 'failed').length || 0;
+      showToast(failed ? `Product removed; ${failed} ImageKit image(s) need cleanup.` : 'Product and unused ImageKit images removed.', failed ? 'error' : 'success');
+    } catch (err) {
+      if (removed) setProducts(prev => (prev.some(p => p.id === id) ? prev : [removed, ...prev]));
+      showToast(`Could not remove the product: ${err.message}`, 'error', 7000);
     }
+    fetchProducts();
   };
 
   // Counts for filter pills
   const trendingCount = products.filter(p => p.isTrending === true).length;
   const saleCount = products.filter(p => p.offerEnabled === true).length;
+  const posOnlyCount = products.filter(p => p.active !== false && getProductDisplayMode(p) === PRODUCT_DISPLAY_MODE.POS_ONLY).length;
+  const posAndWebCount = products.filter(p => isProductWebsiteVisible(p)).length;
   const inactiveCount = products.filter(p => p.active === false).length;
 
   const filteredProducts = products.filter(p => {
     const matchesSearch = p.name?.toLowerCase().includes(searchTerm.toLowerCase()) || 
                           p.sku?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                          p.barcode?.toLowerCase().includes(searchTerm.toLowerCase()) ||
                           p.category?.toLowerCase().includes(searchTerm.toLowerCase()) ||
                           p.categoryId?.toLowerCase().includes(searchTerm.toLowerCase());
     if (!matchesSearch) return false;
 
+    if (filterType === 'pos_only') return p.active !== false && getProductDisplayMode(p) === PRODUCT_DISPLAY_MODE.POS_ONLY;
+    if (filterType === 'pos_website') return isProductWebsiteVisible(p);
     if (filterType === 'trending') return p.isTrending === true;
     if (filterType === 'sale') return p.offerEnabled === true;
     if (filterType === 'inactive') return p.active === false;
@@ -127,9 +145,13 @@ export default function AdminProducts() {
             Manage catalog, pricing, inventory stock and homepage trending placement.
           </p>
         </div>
-        <Link to="/admin/products/new" className="admin-btn-primary">
+        <button
+          type="button"
+          onClick={() => setIsAddingProduct(true)}
+          className="admin-btn-primary"
+        >
           + ADD PRODUCT
-        </Link>
+        </button>
       </div>
 
       <div className="admin-products-controls" style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginBottom: '20px' }}>
@@ -160,6 +182,38 @@ export default function AdminProducts() {
               }}
             >
               All ({products.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterType('pos_only')}
+              style={{
+                padding: '8px 14px',
+                borderRadius: '8px',
+                border: filterType === 'pos_only' ? '1px solid #0284c7' : '1px solid #cbd5e1',
+                background: filterType === 'pos_only' ? '#e0f2fe' : '#ffffff',
+                color: filterType === 'pos_only' ? '#0369a1' : '#334155',
+                fontSize: '12.5px',
+                fontWeight: 700,
+                cursor: 'pointer'
+              }}
+            >
+              POS Only ({posOnlyCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterType('pos_website')}
+              style={{
+                padding: '8px 14px',
+                borderRadius: '8px',
+                border: filterType === 'pos_website' ? '1px solid #16a34a' : '1px solid #cbd5e1',
+                background: filterType === 'pos_website' ? '#dcfce7' : '#ffffff',
+                color: filterType === 'pos_website' ? '#15803d' : '#334155',
+                fontSize: '12.5px',
+                fontWeight: 700,
+                cursor: 'pointer'
+              }}
+            >
+              POS + Website ({posAndWebCount})
             </button>
             <button
               type="button"
@@ -318,6 +372,7 @@ export default function AdminProducts() {
                             <span>ID: #{p.id ? (p.id.length > 10 ? `${p.id.slice(0, 8)}…` : p.id) : 'N/A'}</span>
                             <span style={{ fontSize: '10px', opacity: 0.7 }}>📋</span>
                           </span>
+                          <span className="admin-table-sku" style={{ fontSize: '11px', color: '#64748b' }}>Barcode: {p.barcode || '—'}</span>
                           {p.sku ? (
                             <span className="admin-table-sku" style={{ fontSize: '11px', color: '#64748b', fontWeight: 600 }}>
                               SKU: {p.sku}
@@ -370,10 +425,27 @@ export default function AdminProducts() {
                     {p.offerEnabled ? <span className="admin-badge admin-badge--sale">Active</span> : <span className="admin-badge admin-badge--neutral">None</span>}
                   </td>
                   <td>
-                    {p.active ? <span className="admin-badge admin-badge--active">Active</span> : <span className="admin-badge admin-badge--inactive">Inactive</span>}
+                    {p.active === false ? (
+                      <span className="admin-badge admin-badge--inactive">Inactive</span>
+                    ) : isProductWebsiteVisible(p) ? (
+                      <span className="admin-badge admin-badge--active">POS + Website</span>
+                    ) : (
+                      <span
+                        className="admin-badge"
+                        style={{ background: '#e0f2fe', color: '#0369a1', border: '1px solid #bae6fd' }}
+                      >
+                        POS Only
+                      </span>
+                    )}
                   </td>
                   <td className="admin-table-actions">
-                    <Link to={`/admin/products/${p.id}/edit`} className="admin-action-btn edit">EDIT</Link>
+                    <button
+                      type="button"
+                      onClick={() => setEditModalProductId(p.id)}
+                      className="admin-action-btn edit"
+                    >
+                      EDIT
+                    </button>
                     {p.active ? (
                         <button onClick={() => handleDeactivate(p.id)} className="admin-action-btn deactivate">DEACTIVATE</button>
                     ) : (
@@ -429,6 +501,53 @@ export default function AdminProducts() {
               style={{ width: '100%', maxHeight: '70vh', objectFit: 'contain', borderRadius: '8px' }}
               onError={(e) => { e.target.src = '/images/hero.png'; }}
             />
+          </div>
+        </div>
+      )}
+      {/* Single-window Edit / Add Product Modal */}
+      {(editModalProductId || isAddingProduct) && (
+        <div
+          className="admin-product-modal-overlay"
+          onClick={() => {
+            setEditModalProductId(null);
+            setIsAddingProduct(false);
+          }}
+        >
+          <div
+            className="admin-product-modal-card"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="admin-product-modal-topbar">
+              <span className="admin-product-modal-title">
+                {editModalProductId ? 'Edit Product' : 'Add New Product'}
+              </span>
+              <button
+                type="button"
+                className="admin-product-modal-close"
+                onClick={() => {
+                  setEditModalProductId(null);
+                  setIsAddingProduct(false);
+                }}
+                aria-label="Close"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="admin-product-modal-content">
+              <AdminProductForm
+                modalProductId={editModalProductId}
+                isModal={true}
+                onClose={() => {
+                  setEditModalProductId(null);
+                  setIsAddingProduct(false);
+                }}
+                onSaved={() => {
+                  setEditModalProductId(null);
+                  setIsAddingProduct(false);
+                  fetchProducts();
+                }}
+              />
+            </div>
           </div>
         </div>
       )}

@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Unit tests
+        run: npm test
+      - name: Dependency audit (production)
+        run: npm audit --omit=dev --audit-level=high
+      - name: Build
+        run: npm run build
+        # CI only proves the site compiles. Placeholder values, not real keys:
+        # the deployed site gets its settings from the Vercel project.
+        env:
+          VITE_BACKEND_URL: https://ci.invalid
+          VITE_FIREBASE_API_KEY: ci-placeholder
+          VITE_FIREBASE_APP_ID: ci-placeholder
+          VITE_FIREBASE_AUTH_DOMAIN: ci-placeholder.invalid
+          VITE_FIREBASE_MESSAGING_SENDER_ID: '0'
+          VITE_FIREBASE_PROJECT_ID: ci-placeholder
+          VITE_FIREBASE_STORAGE_BUCKET: ci-placeholder.invalid
+          VITE_ADMIN_EMAIL: ci@example.invalid
